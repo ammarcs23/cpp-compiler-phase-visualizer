@@ -1,8 +1,3 @@
-"""Compiler Visualizer - entry point.
-
-    python main.py                      start the GUI
-    python main.py --cli "2 + 3 * 4"    run the compiler core in the terminal
-"""
 from __future__ import annotations
 
 import sys
