@@ -7,16 +7,10 @@ from typing import Callable, Optional
 
 import customtkinter as ctk
 
-from compiler.ast_nodes import Node
+from compiler.ast_nodes import TreeNode as Node
 
-from .theme import C, MONO, P
+from .theme import C, KIND_COLORS, MONO, P
 
-_KIND_COLORS = {
-    "nonterminal": ("nt_fill", "nt_line"),
-    "terminal": ("term_fill", "term_line"),
-    "operator": ("op_fill", "op_line"),
-    "number": ("num_fill", "num_line"),
-}
 
 
 class TreeCanvas(ctk.CTkFrame):
@@ -194,7 +188,7 @@ class TreeCanvas(ctk.CTkFrame):
         for n in nodes:
             cx, cy = pos[id(n)]
             w = node_w[id(n)]
-            fill_key, line_key = _KIND_COLORS.get(n.kind, _KIND_COLORS["nonterminal"])
+            fill_key, line_key = KIND_COLORS.get(n.kind, KIND_COLORS["nonterminal"])
             self._round_rect(
                 c, cx - w / 2, cy - node_h / 2, cx + w / 2, cy + node_h / 2, 10 * z,
                 fill=P(fill_key), outline=P(line_key), width=max(1.0, 1.6 * z),

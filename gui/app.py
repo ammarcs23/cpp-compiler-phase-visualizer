@@ -1,26 +1,49 @@
-"""Main window of the Compiler Visualizer."""
+"""Main window of the Compiler Visualizer.
+
+Layout:  [ pipeline sidebar ] [ C++ editor | phase views ]
+
+Press Compile -> the compiler runs every implemented phase -> a small dialog
+asks which phase you want to look at (lexical analysis or syntax analysis).
+"""
 from __future__ import annotations
 
-from pathlib import Path
-from tkinter import filedialog
-from typing import Optional
+from typing import Optional, Sequence
 
 import customtkinter as ctk
 
 from compiler import PHASES, CompilationResult, compile_source
-from compiler.tokens import Token, TokenType
+from compiler.errors import CompileError
+from compiler.lexer import Lexer
 
-from .samples import SAMPLES
-from .theme import C, MONO, P
-from .views import LexicalView, SyntaxView
+from .chooser import ResultChooser
+from .editor import CodeEditor
+from .lexical_view import LexicalView
+from .syntax_view import SyntaxView
+from .theme import C
+from .tree_canvas import TreeCanvas  # noqa: F401  (kept so a missing module fails at start-up)
 
 APP_NAME = "Compiler Visualizer"
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.2.0"
+
+STARTER_CODE = """\
+#include <iostream>
+using namespace std;
+
+int main()
+{
+    int a = 10;
+    int b = 20;
+    int sum = a + b * 2;
+    cout << "Sum = " << sum << endl;
+    return 0;
+}
+"""
 
 _DOT_COLORS = {
-    "ok": "ok", "error": "err", "skipped": "warn", "pending": "muted", "locked": "muted",
+    "ok": "ok", "warning": "warn", "error": "err", "skipped": "warn",
+    "pending": "muted", "locked": "muted",
 }
-_EDITOR_TAGS = ("tok_literal", "tok_operator", "tok_punctuation", "tok_error", "diag", "hl")
+LIVE_COLOR_DELAY_MS = 300
 
 
 class App(ctk.CTk):
@@ -29,8 +52,8 @@ class App(ctk.CTk):
         ctk.set_default_color_theme("blue")
         super().__init__()
         self.title(f"{APP_NAME}  -  every phase of compilation, step by step")
-        self.geometry("1320x840")
-        self.minsize(1080, 700)
+        self.geometry("1440x880")
+        self.minsize(1180, 700)
         self.configure(fg_color=C("bg"))
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(0, weight=1)
@@ -38,22 +61,22 @@ class App(ctk.CTk):
         self.result: Optional[CompilationResult] = None
         self.current_phase = "lexical"
         self.phase_rows: dict[str, tuple[ctk.CTkLabel, ctk.CTkButton]] = {}
+        self._chooser: Optional[ResultChooser] = None
+        self._recolor_job: Optional[str] = None
+        self._stale = False
 
         self._build_sidebar()
         self._build_main()
-        self._configure_editor_tags()
 
-        first = next(iter(SAMPLES))
-        self.sample_menu.set(first)
-        self._set_source(SAMPLES[first])
+        self.editor.set_text(STARTER_CODE)
+        self._recolor_now()
         self.show_phase("lexical")
-        self._status("Ready. Write some code and press Compile (Ctrl+Enter).")
-
+        self._status("Ready. Write your C++ code on the left and press Compile (Ctrl+Enter).")
         self.bind("<F5>", lambda _e: self.run_compile())
 
     # ============================================================== layout
     def _build_sidebar(self) -> None:
-        sb = ctk.CTkFrame(self, width=250, corner_radius=0, fg_color=C("panel"))
+        sb = ctk.CTkFrame(self, width=240, corner_radius=0, fg_color=C("panel"))
         sb.grid(row=0, column=0, sticky="nsw")
         sb.pack_propagate(False)
 
@@ -100,137 +123,121 @@ class App(ctk.CTk):
     def _build_main(self) -> None:
         main = ctk.CTkFrame(self, fg_color="transparent")
         main.grid(row=0, column=1, sticky="nsew", padx=16, pady=14)
-        main.grid_columnconfigure(0, weight=1)
-        main.grid_rowconfigure(2, weight=1)
+        main.grid_columnconfigure(0, weight=2, uniform="cols", minsize=380)
+        main.grid_columnconfigure(1, weight=3, uniform="cols", minsize=620)
+        main.grid_rowconfigure(1, weight=1)
 
-        # --- toolbar
+        # --- toolbar: just the Compile button
         bar = ctk.CTkFrame(main, fg_color="transparent")
-        bar.grid(row=0, column=0, sticky="ew")
+        bar.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 10))
         ctk.CTkButton(
-            bar, text="▶  Compile", width=130, height=36,
+            bar, text="▶  Compile", width=140, height=38,
             font=ctk.CTkFont(size=14, weight="bold"), command=self.run_compile,
         ).pack(side="left")
-        self.sample_menu = ctk.CTkOptionMenu(
-            bar, values=list(SAMPLES), width=290, height=36, command=self.load_sample,
-        )
-        self.sample_menu.pack(side="left", padx=10)
-        ctk.CTkButton(
-            bar, text="Open file…", width=100, height=36, fg_color=C("panel2"),
-            text_color=C("text"), hover_color=C("border"), command=self.open_file,
-        ).pack(side="left")
-        ctk.CTkButton(
-            bar, text="Clear", width=70, height=36, fg_color=C("panel2"),
-            text_color=C("text"), hover_color=C("border"), command=self.clear,
-        ).pack(side="left", padx=10)
         ctk.CTkLabel(
-            bar, text="Ctrl+Enter or F5 to compile", text_color=C("muted"),
-            font=ctk.CTkFont(size=12),
-        ).pack(side="right")
+            bar, text="Ctrl+Enter or F5", text_color=C("muted"), font=ctk.CTkFont(size=12),
+        ).pack(side="left", padx=12)
 
-        # --- editor
-        card = ctk.CTkFrame(main, fg_color="transparent")
-        card.grid(row=1, column=0, sticky="ew", pady=(12, 12))
-        card.grid_columnconfigure(0, weight=1)
+        # --- left: editor
+        left = ctk.CTkFrame(main, fg_color="transparent")
+        left.grid(row=1, column=0, sticky="nsew", padx=(0, 12))
+        left.grid_columnconfigure(0, weight=1)
+        left.grid_rowconfigure(1, weight=1)
         ctk.CTkLabel(
-            card, text="SOURCE CODE", text_color=C("muted"),
+            left, text="SOURCE CODE  (C++)", text_color=C("muted"),
             font=ctk.CTkFont(size=11, weight="bold"),
         ).grid(row=0, column=0, sticky="w", pady=(0, 3))
-        self.editor = ctk.CTkTextbox(
-            card, height=110, wrap="none", font=(MONO, 15), fg_color=C("panel"),
-            text_color=C("text"), border_width=1, border_color=C("border"),
-            corner_radius=8, undo=True,
+        self.editor = CodeEditor(
+            left, on_compile=self.run_compile, on_change=self._on_source_changed,
+            on_cursor=self._on_cursor,
         )
-        self.editor.grid(row=1, column=0, sticky="ew")
-        self.editor.bind("<Control-Return>", self._on_run_key)
-        self.editor.bind("<KeyRelease>", self._update_cursor)
-        self.editor.bind("<ButtonRelease-1>", self._update_cursor)
+        self.editor.grid(row=1, column=0, sticky="nsew")
 
-        # --- phase views (stacked; the sidebar decides which one is on top)
+        # --- right: phase views (stacked; the sidebar / chooser decide which is on top)
         host = ctk.CTkFrame(main, fg_color="transparent")
-        host.grid(row=2, column=0, sticky="nsew")
+        host.grid(row=1, column=1, sticky="nsew")
         host.grid_columnconfigure(0, weight=1)
         host.grid_rowconfigure(0, weight=1)
-        self.lex_view = LexicalView(host, on_select=self._on_token_selected)
-        self.syntax_view = SyntaxView(host)
+        self.lex_view = LexicalView(host, on_highlight=self._highlight, on_goto=self._goto)
+        self.syntax_view = SyntaxView(host, on_highlight=self._highlight, on_goto=self._goto)
         self.views = {"lexical": self.lex_view, "syntax": self.syntax_view}
         for view in self.views.values():
             view.grid(row=0, column=0, sticky="nsew")
 
         # --- status bar
         self.status = ctk.CTkLabel(main, text="", anchor="w", text_color=C("muted"))
-        self.status.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+        self.status.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         self.cursor_label = ctk.CTkLabel(main, text="Ln 1, Col 1", text_color=C("muted"))
-        self.cursor_label.grid(row=3, column=0, sticky="e", pady=(8, 0))
+        self.cursor_label.grid(row=2, column=1, sticky="e", pady=(8, 0))
 
-    # ============================================================ editor
-    def _configure_editor_tags(self) -> None:
-        # Later-created tags win, so "hl" (selected token) is created last.
-        self.editor.tag_config("tok_literal", foreground=P("c_number"))
-        self.editor.tag_config("tok_operator", foreground=P("c_operator"))
-        self.editor.tag_config("tok_punctuation", foreground=P("c_paren"))
-        self.editor.tag_config("tok_error", foreground=P("err"))
-        self.editor.tag_config("diag", background=P("errbg"))
-        self.editor.tag_config("hl", background=P("hl"))
+    # ============================================================ editor events
+    def _on_cursor(self, line: int, col: int) -> None:
+        self.cursor_label.configure(text=f"Ln {line}, Col {col}")
 
-    def _set_source(self, text: str) -> None:
-        self.editor.delete("1.0", "end")
-        self.editor.insert("1.0", text)
-        self._update_cursor()
+    def _on_source_changed(self) -> None:
+        """The user typed: drop stale markers, keep the colours up to date."""
+        self.editor.clear_highlight()
+        self.editor.mark_diagnostics([])
+        if self.result is not None and not self._stale:
+            self._stale = True
+            self._status("Code changed - press Compile to refresh the phase views.", "warn")
+        if self._recolor_job is not None:
+            self.after_cancel(self._recolor_job)
+        self._recolor_job = self.after(LIVE_COLOR_DELAY_MS, self._recolor_now)
 
-    def _highlight_editor(self, result: CompilationResult) -> None:
-        for tag in _EDITOR_TAGS:
-            self.editor.tag_remove(tag, "1.0", "end")
-        for tok in result.lex.tokens:
-            if tok.type == TokenType.EOF:
-                continue
-            start = f"{tok.line}.{tok.col - 1}"
-            end = f"{tok.line}.{tok.col - 1 + len(tok.lexeme)}"
-            self.editor.tag_add(f"tok_{tok.category}", start, end)
-        for err in result.errors:
-            start = f"{err.line}.{err.col - 1}"
-            end = f"{err.line}.{err.col - 1 + err.length}"
-            self.editor.tag_add("diag", start, end)
+    def _recolor_now(self) -> None:
+        self._recolor_job = None
+        self.editor.mark_tokens(Lexer(self.editor.get_text()).tokenize().tokens)
 
-    def _on_token_selected(self, token: Optional[Token]) -> None:
-        self.editor.tag_remove("hl", "1.0", "end")
-        if token is None or token.type == TokenType.EOF:
-            return
-        start = f"{token.line}.{token.col - 1}"
-        end = f"{token.line}.{token.col - 1 + len(token.lexeme)}"
-        self.editor.tag_add("hl", start, end)
-        self.editor.see(start)
+    def _highlight(self, ranges: Sequence[tuple[int, int, int]]) -> None:
+        if ranges:
+            self.editor.highlight(ranges)
+        else:
+            self.editor.clear_highlight()
 
-    def _update_cursor(self, _event=None) -> None:
-        line, col = self.editor.index("insert").split(".")
-        self.cursor_label.configure(text=f"Ln {line}, Col {int(col) + 1}")
+    def _goto(self, diag: CompileError) -> None:
+        self.editor.goto(diag.line, diag.col)
+        self.editor.highlight([(diag.line, diag.col, diag.length)])
+        self._status(str(diag), "err" if diag.is_error else "warn")
 
-    def _on_run_key(self, _event) -> str:
-        self.run_compile()
-        return "break"
-
-    # ========================================================== commands
+    # ============================================================ commands
     def run_compile(self) -> None:
-        source = self.editor.get("1.0", "end-1c")
+        source = self.editor.get_text()
         if not source.strip():
             self._status("Nothing to compile - the editor is empty.", "warn")
             return
+        try:
+            result = compile_source(source)
+            self.lex_view.show(result.lex)
+            self.syntax_view.show(result)
+        except Exception as exc:  # a bug in a phase must not freeze the window
+            self._status(f"Internal compiler error: {type(exc).__name__}: {exc}", "err")
+            raise
 
-        result = compile_source(source)
         self.result = result
-        self.lex_view.show(result.lex)
-        self.syntax_view.show(result)
-        self._highlight_editor(result)
+        self._stale = False
+        if self._recolor_job is not None:
+            self.after_cancel(self._recolor_job)
+            self._recolor_job = None
+        self.editor.mark_tokens(result.lex.tokens)
+        self.editor.mark_diagnostics(result.diagnostics)
         self._update_phase_dots(result.status)
-        self.show_phase("lexical" if result.status["lexical"] == "error" else "syntax")
+        self.show_phase("lexical")
 
         if result.ok:
-            self._status(
-                f"Compiled successfully: {len(result.lex.tokens) - 1} tokens, "
-                "parse tree and AST built.", "ok",
-            )
+            self._status(f"Compiled: {len(result.lex.tokens) - 1} tokens, parse tree and AST built.", "ok")
         else:
             n = len(result.errors)
             self._status(f"{n} error{'s' if n != 1 else ''} found. {result.errors[0]}", "err")
+        self._ask_which_phase(result)
+
+    def _ask_which_phase(self, result: CompilationResult) -> None:
+        if self._chooser is not None:
+            try:
+                self._chooser.destroy()
+            except Exception:
+                pass
+        self._chooser = ResultChooser(self, result, on_pick=self.show_phase)
 
     def show_phase(self, key: str) -> None:
         if key not in self.views:
@@ -240,43 +247,13 @@ class App(ctk.CTk):
         for phase_key, (_dot, btn) in self.phase_rows.items():
             btn.configure(fg_color=C("nt_fill") if phase_key == key else "transparent")
 
-    def load_sample(self, name: str) -> None:
-        self._set_source(SAMPLES[name])
-        self._status(f"Loaded sample: {name}")
-
-    def open_file(self) -> None:
-        path = filedialog.askopenfilename(
-            title="Open source file",
-            filetypes=[("Source files", "*.txt *.c *.cpp *.cc *.cxx *.h *.hpp"), ("All files", "*.*")],
-        )
-        if not path:
-            return
-        try:
-            text = Path(path).read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
-            self._status(f"Could not open file: {exc}", "err")
-            return
-        self._set_source(text)
-        self._status(f"Loaded {Path(path).name}")
-
-    def clear(self) -> None:
-        self.editor.delete("1.0", "end")
-        self.result = None
-        self.lex_view.show_empty()
-        self.syntax_view.show_empty()
-        self._update_phase_dots({})
-        self._update_cursor()
-        self._status("Cleared.")
-
     def toggle_theme(self) -> None:
         ctk.set_appearance_mode("dark" if self.theme_switch.get() else "light")
         self.after(60, self._restyle)
 
     def _restyle(self) -> None:
         self.configure(fg_color=C("bg"))
-        self._configure_editor_tags()
-        if self.result is not None:
-            self._highlight_editor(self.result)
+        self.editor.refresh_theme()
         self.lex_view.refresh_theme()
         self.syntax_view.refresh_theme()
 

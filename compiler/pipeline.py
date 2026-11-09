@@ -35,14 +35,23 @@ class CompilationResult:
     source: str
     lex: LexResult
     parse: Optional[ParseResult]  # None when lexical analysis failed
-    status: dict[str, str]  # phase key -> "ok" | "error" | "skipped" | "locked"
+    status: dict[str, str]  # phase key -> "ok" | "warning" | "error" | "skipped" | "locked"
+
+    @property
+    def diagnostics(self) -> list[CompileError]:
+        """Everything worth showing in the editor: errors and warnings."""
+        items = list(self.lex.diagnostics)
+        if self.parse is not None:
+            items += self.parse.errors
+        return items
 
     @property
     def errors(self) -> list[CompileError]:
-        errs = list(self.lex.errors)
-        if self.parse is not None:
-            errs += self.parse.errors
-        return errs
+        return [d for d in self.diagnostics if d.is_error]
+
+    @property
+    def warnings(self) -> list[CompileError]:
+        return [d for d in self.diagnostics if not d.is_error]
 
     @property
     def ok(self) -> bool:
@@ -57,7 +66,7 @@ def compile_source(source: str) -> CompilationResult:
         status["lexical"] = "error"
         status["syntax"] = "skipped"
         return CompilationResult(source, lex, None, status)
-    status["lexical"] = "ok"
+    status["lexical"] = "warning" if lex.warnings else "ok"
 
     parse = Parser(lex.tokens).parse()
     status["syntax"] = "error" if parse.errors else "ok"

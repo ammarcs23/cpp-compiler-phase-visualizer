@@ -1,0 +1,107 @@
+"""The dialog shown after Compile: which phase do you want to look at?"""
+from __future__ import annotations
+
+import tkinter as tk
+from typing import Callable
+
+import customtkinter as ctk
+
+from compiler.pipeline import CompilationResult
+
+from .theme import C
+
+_CHIPS = {
+    "ok": ("✔  Passed", "okbg", "ok"),
+    "warning": ("⚠  Passed with warnings", "warnbg", "warn"),
+    "error": ("✖  Errors found", "errbg", "err"),
+    "skipped": ("–  Skipped", "panel2", "muted"),
+}
+
+
+def _clip(text: str, n: int) -> str:
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+class ResultChooser(ctk.CTkToplevel):
+    def __init__(self, master, result: CompilationResult, on_pick: Callable[[str], None]) -> None:
+        super().__init__(master)
+        self.on_pick = on_pick
+        self.title("Compilation finished")
+        self.resizable(False, False)
+        self.transient(master)
+        self.configure(fg_color=C("bg"))
+
+        lex, parse = result.lex, result.parse
+        heading = "Compilation finished" if result.ok else "Compilation finished with errors"
+        ctk.CTkLabel(self, text=heading, font=ctk.CTkFont(size=22, weight="bold")
+                     ).pack(anchor="w", padx=24, pady=(22, 2))
+        ctk.CTkLabel(self, text="Which phase do you want to look at?", text_color=C("muted"),
+                     font=ctk.CTkFont(size=13)).pack(anchor="w", padx=24, pady=(0, 14))
+
+        lex_summary = (f"{len(lex.tokens) - 1} tokens · {len(lex.symbols)} symbols · "
+                       f"{len(lex.errors)} errors · {len(lex.warnings)} warnings")
+        self._card(
+            "lexical", "1  Lexical Analysis", result.status["lexical"], lex_summary,
+            "Splits the code into tokens and builds the symbol table.", "View tokens & symbol table",
+        )
+        if parse is None:
+            syn_summary = "Not run: fix the lexical errors first."
+        elif parse.errors:
+            e = parse.errors[0]
+            syn_summary = f"Line {e.line}: {_clip(e.message, 70)}"
+        else:
+            syn_summary = f"{len(parse.trace)} parsing steps · parse tree and AST built"
+        self._card(
+            "syntax", "2  Syntax Analysis", result.status["syntax"], syn_summary,
+            "Checks the grammar step by step and builds the parse tree and AST.", "View parsing & trees",
+        )
+
+        ctk.CTkLabel(self, text="You can switch phases later from the pipeline list on the left.",
+                     text_color=C("muted"), font=ctk.CTkFont(size=12)).pack(anchor="w", padx=24, pady=(4, 6))
+        ctk.CTkButton(self, text="Close", width=90, fg_color=C("panel2"), text_color=C("text"),
+                      hover_color=C("border"), command=self.destroy).pack(anchor="e", padx=24, pady=(0, 18))
+
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self._place(master)
+        self.after(60, self._grab)
+
+    def _card(self, key: str, title: str, state: str, summary: str, blurb: str, button: str) -> None:
+        text, bg, fg = _CHIPS[state]
+        card = ctk.CTkFrame(self, fg_color=C("panel"), corner_radius=10, border_width=1,
+                            border_color=C("border"))
+        card.pack(fill="x", padx=24, pady=6)
+        top = ctk.CTkFrame(card, fg_color="transparent")
+        top.pack(fill="x", padx=16, pady=(14, 2))
+        ctk.CTkLabel(top, text=title, font=ctk.CTkFont(size=17, weight="bold")).pack(side="left")
+        ctk.CTkLabel(top, text=text, fg_color=C(bg), text_color=C(fg), corner_radius=10,
+                     font=ctk.CTkFont(size=12, weight="bold"), padx=10, pady=2).pack(side="right")
+        ctk.CTkLabel(card, text=blurb, anchor="w", text_color=C("muted"),
+                     font=ctk.CTkFont(size=12)).pack(fill="x", padx=16)
+        ctk.CTkLabel(card, text=summary, anchor="w", justify="left", wraplength=470,
+                     font=ctk.CTkFont(size=13)).pack(fill="x", padx=16, pady=(8, 8))
+        ctk.CTkButton(card, text=button, height=34, command=lambda: self._choose(key)
+                      ).pack(anchor="w", padx=16, pady=(0, 14))
+
+    def _choose(self, key: str) -> None:
+        self.destroy()
+        self.on_pick(key)
+
+    def _place(self, master) -> None:
+        self.update_idletasks()
+        w, h = max(540, self.winfo_reqwidth()), self.winfo_reqheight()
+        x = master.winfo_rootx() + (master.winfo_width() - w) // 2
+        y = master.winfo_rooty() + (master.winfo_height() - h) // 3
+        self.geometry(f"{w}x{h}+{max(0, x)}+{max(0, y)}")
+
+    def _grab(self, tries: int = 0) -> None:
+        """Make the dialog modal. Never blocks: grab_set fails until the window is
+        on screen, so retry a few times instead of waiting (wait_visibility can hang
+        forever on some window managers)."""
+        try:
+            if not self.winfo_exists():
+                return
+            self.focus_set()
+            self.grab_set()
+        except tk.TclError:
+            if tries < 20:
+                self.after(50, lambda: self._grab(tries + 1))

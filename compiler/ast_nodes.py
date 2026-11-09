@@ -1,7 +1,9 @@
-"""Tree node classes for the parse tree (concrete) and the AST (abstract).
+"""One tree node class used for both the parse tree and the AST.
 
-Every node exposes the same tiny interface - `label`, `kind`, `children` -
-so one generic tree renderer in the GUI can draw both kinds of tree.
+The GUI draws any tree of `TreeNode`s the same way: it only needs `label`,
+`kind` (for colour) and `children`. AST nodes additionally carry a `type`
+name ("BinaryOp", "FunctionDef" ...) so later phases (semantic analysis,
+code generation) can dispatch on it.
 """
 from __future__ import annotations
 
@@ -9,130 +11,69 @@ from typing import Iterator, Optional
 
 from .tokens import Token
 
-
-class Node:
-    kind = "node"  # "nonterminal" | "terminal" | "operator" | "number"
-
-    @property
-    def label(self) -> str:
-        raise NotImplementedError
-
-    @property
-    def children(self) -> list["Node"]:
-        return []
+# `kind` decides the colour in the GUI:
+#   parse tree: "nonterminal", "terminal"
+#   AST:        "stmt", "operator", "ident", "literal"
 
 
-# --------------------------------------------------------------- parse tree
-class ParseNode(Node):
-    """Node of the concrete syntax tree: grammar symbols and tokens."""
+class TreeNode:
+    __slots__ = ("label", "kind", "children", "token", "type")
 
     def __init__(
         self,
-        symbol: str,
-        children: Optional[list[Node]] = None,
+        label: str,
+        kind: str = "nonterminal",
+        children: Optional[list["TreeNode"]] = None,
         token: Optional[Token] = None,
+        type: Optional[str] = None,
     ) -> None:
-        self.symbol = symbol
-        self.kids: list[Node] = children if children is not None else []
+        self.label = label
+        self.kind = kind
+        self.children: list[TreeNode] = children if children is not None else []
         self.token = token
+        self.type = type
 
-    @property
-    def kind(self) -> str:  # type: ignore[override]
-        return "terminal" if self.token is not None else "nonterminal"
-
-    @property
-    def label(self) -> str:
-        return self.symbol
-
-    @property
-    def children(self) -> list[Node]:
-        return self.kids
+    def __repr__(self) -> str:
+        return f"TreeNode({self.label!r}, {len(self.children)} children)"
 
 
-# ---------------------------------------------------------------------- AST
-class ASTNode(Node):
-    def sexpr(self) -> str:
-        """Lisp-style rendering, handy for tests: (+ 2 (* 3 4))."""
-        raise NotImplementedError
+def iter_nodes(node: TreeNode) -> Iterator[TreeNode]:
+    """Pre-order traversal (iterative, so very deep trees are fine)."""
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        stack.extend(reversed(current.children))
 
 
-class NumberLit(ASTNode):
-    kind = "number"
-
-    def __init__(self, token: Token) -> None:
-        self.token = token
-        self.value = token.value
-
-    @property
-    def label(self) -> str:
-        return self.token.lexeme
-
-    def sexpr(self) -> str:
-        return self.token.lexeme
-
-
-class UnaryOp(ASTNode):
-    kind = "operator"
-
-    def __init__(self, op: str, operand: ASTNode, token: Token) -> None:
-        self.op = op
-        self.operand = operand
-        self.token = token
-
-    @property
-    def label(self) -> str:
-        return f"unary {self.op}"
-
-    @property
-    def children(self) -> list[Node]:
-        return [self.operand]
-
-    def sexpr(self) -> str:
-        name = "neg" if self.op == "-" else "pos"
-        return f"({name} {self.operand.sexpr()})"
-
-
-class BinaryOp(ASTNode):
-    kind = "operator"
-
-    def __init__(self, op: str, left: ASTNode, right: ASTNode, token: Token) -> None:
-        self.op = op
-        self.left = left
-        self.right = right
-        self.token = token
-
-    @property
-    def label(self) -> str:
-        return self.op
-
-    @property
-    def children(self) -> list[Node]:
-        return [self.left, self.right]
-
-    def sexpr(self) -> str:
-        return f"({self.op} {self.left.sexpr()} {self.right.sexpr()})"
-
-
-# ------------------------------------------------------------------ helpers
-def iter_nodes(node: Node) -> Iterator[Node]:
-    """Pre-order traversal."""
-    yield node
-    for child in node.children:
-        yield from iter_nodes(child)
-
-
-def count_nodes(node: Node) -> int:
+def count_nodes(node: TreeNode) -> int:
     return sum(1 for _ in iter_nodes(node))
 
 
-def format_tree(node: Node) -> str:
+def tree_depth(node: TreeNode) -> int:
+    best = 0
+    stack = [(node, 1)]
+    while stack:
+        current, depth = stack.pop()
+        best = max(best, depth)
+        stack.extend((c, depth + 1) for c in current.children)
+    return best
+
+
+def sexpr(node: TreeNode) -> str:
+    """Lisp-style rendering used by the tests: (+ 2 (* 3 4))."""
+    if not node.children:
+        return node.label
+    return "(" + node.label + " " + " ".join(sexpr(c) for c in node.children) + ")"
+
+
+def format_tree(node: TreeNode) -> str:
     """Plain-text tree drawing (used by the CLI mode)."""
     lines = [node.label]
 
-    def walk(n: Node, prefix: str) -> None:
-        kids = n.children
-        for i, kid in enumerate(kids):
-            last = i == len(kids) - 1
+    def walk(n: TreeNode, prefix: str) -> None:
+        for i, kid in enumerate(n.children):
+            last = i == len(n.children) - 1
             lines.append(prefix + ("└── " if last else "├── ") + kid.label)
             walk(kid, prefix + ("    " if last else "│   "))
 

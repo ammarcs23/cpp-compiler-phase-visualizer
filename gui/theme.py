@@ -25,7 +25,10 @@ DARK = {
     "text": "#e6edf3", "muted": "#8b949e", "accent": "#58a6ff",
     "ok": "#3fb950", "err": "#f85149", "warn": "#d29922",
     "okbg": "#12301c", "errbg": "#4b1d1f", "warnbg": "#3a2f0b",
-    "c_number": "#79c0ff", "c_operator": "#ffa657", "c_paren": "#d2a8ff",
+    # source-code colours
+    "c_keyword": "#d2a8ff", "c_number": "#79c0ff", "c_string": "#7ee787",
+    "c_operator": "#ffa657", "c_punct": "#8b949e", "c_prep": "#e3b341",
+    # tree colours
     "nt_fill": "#16263d", "nt_line": "#58a6ff",
     "term_fill": "#12301c", "term_line": "#3fb950",
     "op_fill": "#3a2810", "op_line": "#ffa657",
@@ -37,12 +40,27 @@ LIGHT = {
     "text": "#1f2328", "muted": "#656d76", "accent": "#0969da",
     "ok": "#1a7f37", "err": "#cf222e", "warn": "#9a6700",
     "okbg": "#dafbe1", "errbg": "#ffd7d5", "warnbg": "#fff8c5",
-    "c_number": "#0550ae", "c_operator": "#bc4c00", "c_paren": "#8250df",
+    "c_keyword": "#8250df", "c_number": "#0550ae", "c_string": "#0a7d33",
+    "c_operator": "#bc4c00", "c_punct": "#656d76", "c_prep": "#9a6700",
     "nt_fill": "#ddf4ff", "nt_line": "#0969da",
     "term_fill": "#dafbe1", "term_line": "#1a7f37",
     "op_fill": "#fff1e5", "op_line": "#bc4c00",
     "num_fill": "#fbefff", "num_line": "#8250df",
     "edge": "#a0a8b3", "hl": "#b6e3ff",
+}
+
+# Source-token category (compiler.tokens.Token.category) -> palette key.
+CATEGORY_COLOR = {
+    "keyword": "c_keyword", "identifier": "text", "literal": "c_number",
+    "string": "c_string", "operator": "c_operator", "punct": "c_punct",
+    "preprocessor": "c_prep", "special": "muted", "error": "err",
+}
+
+# Tree-node kind -> (fill key, outline key) for the diagram, and text colour for the outline.
+KIND_COLORS = {
+    "nonterminal": ("nt_fill", "nt_line"), "stmt": ("nt_fill", "nt_line"),
+    "terminal": ("term_fill", "term_line"), "ident": ("term_fill", "term_line"),
+    "operator": ("op_fill", "op_line"), "literal": ("num_fill", "num_line"),
 }
 
 
@@ -61,7 +79,7 @@ def C(key: str) -> tuple[str, str]:
 
 
 def style_treeview(widget: tk.Misc) -> None:
-    """Style used by the token table ("CV.Treeview")."""
+    """Style used by every table and outline ("CV.Treeview")."""
     style = ttk.Style(widget)
     try:
         style.theme_use("clam")
@@ -71,7 +89,7 @@ def style_treeview(widget: tk.Misc) -> None:
     style.configure(
         "CV.Treeview",
         background=P("panel"), fieldbackground=P("panel"), foreground=P("text"),
-        rowheight=28, borderwidth=0, relief="flat", font=(MONO, 11),
+        rowheight=26, borderwidth=0, relief="flat", font=(MONO, 11),
     )
     style.configure(
         "CV.Treeview.Heading",
