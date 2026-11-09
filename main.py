@@ -1,50 +1,271 @@
+"""Main window of the Compiler Visualizer.
+
+Layout:  [ pipeline sidebar ] [ C++ editor | phase views ]
+
+Press Compile -> the compiler runs every implemented phase -> a small dialog
+asks which phase you want to look at (lexical analysis or syntax analysis).
+"""
 from __future__ import annotations
 
-import sys
+from typing import Optional, Sequence
+
+import customtkinter as ctk
+
+from compiler import PHASES, CompilationResult, compile_source
+from compiler.errors import CompileError
+from compiler.lexer import Lexer
+
+from .chooser import ResultChooser
+from .editor import CodeEditor
+from .lexical_view import LexicalView
+from .syntax_view import SyntaxView
+from .theme import C
+from .tree_canvas import TreeCanvas  # noqa: F401  (kept so a missing module fails at start-up)
+
+APP_NAME = "Compiler Visualizer"
+APP_VERSION = "0.2.0"
+
+STARTER_CODE = """\
+#include <iostream>
+using namespace std;
+
+int main()
+{
+    int a = 10;
+    int b = 20;
+    int sum = a + b * 2;
+    cout << "Sum = " << sum << endl;
+    return 0;
+}
+"""
+
+_DOT_COLORS = {
+    "ok": "ok", "warning": "warn", "error": "err", "skipped": "warn",
+    "pending": "muted", "locked": "muted",
+}
+LIVE_COLOR_DELAY_MS = 300
 
 
-def run_cli(source: str) -> int:
-    from compiler import compile_source
-    from compiler.ast_nodes import format_tree
+class App(ctk.CTk):
+    def __init__(self) -> None:
+        ctk.set_appearance_mode("dark")
+        ctk.set_default_color_theme("blue")
+        super().__init__()
+        self.title(f"{APP_NAME}  -  every phase of compilation, step by step")
+        self.geometry("1440x880")
+        self.minsize(1180, 700)
+        self.configure(fg_color=C("bg"))
+        self.grid_columnconfigure(1, weight=1)
+        self.grid_rowconfigure(0, weight=1)
 
-    result = compile_source(source)
+        self.result: Optional[CompilationResult] = None
+        self.current_phase = "lexical"
+        self.phase_rows: dict[str, tuple[ctk.CTkLabel, ctk.CTkButton]] = {}
+        self._chooser: Optional[ResultChooser] = None
+        self._recolor_job: Optional[str] = None
+        self._stale = False
 
-    print("== Phase 1: Lexical analysis ==")
-    for tok in result.lex.tokens:
-        print(f"  {tok.position:>6}  {tok.type.value:<14} {tok.lexeme!r}")
-    for err in result.lex.errors:
-        print(f"  ! {err}")
+        self._build_sidebar()
+        self._build_main()
 
-    print("\n== Phase 2: Syntax analysis ==")
-    if result.parse is None:
-        print("  skipped (lexical errors)")
-        return 1
-    for err in result.parse.errors:
-        print(f"  ! {err}")
-    if result.parse.parse_tree is not None and result.parse.ast is not None:
-        print("\nParse tree:")
-        print(format_tree(result.parse.parse_tree))
-        print("\nAST:")
-        print(format_tree(result.parse.ast))
-        print(f"\nS-expression: {result.parse.ast.sexpr()}")
-    return 0 if result.ok else 1
+        self.editor.set_text(STARTER_CODE)
+        self._recolor_now()
+        self.show_phase("lexical")
+        self._status("Ready. Write your C++ code on the left and press Compile (Ctrl+Enter).")
+        self.bind("<F5>", lambda _e: self.run_compile())
+
+    # ============================================================== layout
+    def _build_sidebar(self) -> None:
+        sb = ctk.CTkFrame(self, width=240, corner_radius=0, fg_color=C("panel"))
+        sb.grid(row=0, column=0, sticky="nsw")
+        sb.pack_propagate(False)
+
+        ctk.CTkLabel(
+            sb, text="Compiler\nVisualizer", justify="left",
+            font=ctk.CTkFont(size=26, weight="bold"),
+        ).pack(anchor="w", padx=20, pady=(26, 2))
+        ctk.CTkLabel(
+            sb, text="See every phase of compilation", text_color=C("muted"),
+            font=ctk.CTkFont(size=12),
+        ).pack(anchor="w", padx=20, pady=(0, 22))
+        ctk.CTkLabel(
+            sb, text="PIPELINE", text_color=C("muted"),
+            font=ctk.CTkFont(size=11, weight="bold"),
+        ).pack(anchor="w", padx=20, pady=(0, 6))
+
+        for index, phase in enumerate(PHASES, start=1):
+            row = ctk.CTkFrame(sb, fg_color="transparent")
+            row.pack(fill="x", padx=10, pady=2)
+            dot = ctk.CTkLabel(row, text="●", width=18, text_color=C("muted"))
+            dot.pack(side="left", padx=(6, 0))
+            suffix = "" if phase.implemented else "   (soon)"
+            btn = ctk.CTkButton(
+                row, text=f"{index}  {phase.title}{suffix}", anchor="w", height=36,
+                fg_color="transparent", hover_color=C("panel2"),
+                text_color=C("text"), text_color_disabled=C("muted"),
+                state="normal" if phase.implemented else "disabled",
+                command=lambda key=phase.key: self.show_phase(key),
+            )
+            btn.pack(side="left", fill="x", expand=True)
+            self.phase_rows[phase.key] = (dot, btn)
+
+        bottom = ctk.CTkFrame(sb, fg_color="transparent")
+        bottom.pack(side="bottom", fill="x", padx=20, pady=18)
+        self.theme_switch = ctk.CTkSwitch(
+            bottom, text="Dark mode", command=self.toggle_theme, onvalue=1, offvalue=0,
+        )
+        self.theme_switch.select()
+        self.theme_switch.pack(anchor="w", pady=(0, 10))
+        ctk.CTkLabel(
+            bottom, text=f"v{APP_VERSION}", text_color=C("muted"), font=ctk.CTkFont(size=11)
+        ).pack(anchor="w")
+
+    def _build_main(self) -> None:
+        main = ctk.CTkFrame(self, fg_color="transparent")
+        main.grid(row=0, column=1, sticky="nsew", padx=16, pady=14)
+        main.grid_columnconfigure(0, weight=2, uniform="cols", minsize=380)
+        main.grid_columnconfigure(1, weight=3, uniform="cols", minsize=620)
+        main.grid_rowconfigure(1, weight=1)
+
+        # --- toolbar: just the Compile button
+        bar = ctk.CTkFrame(main, fg_color="transparent")
+        bar.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 10))
+        ctk.CTkButton(
+            bar, text="▶  Compile", width=140, height=38,
+            font=ctk.CTkFont(size=14, weight="bold"), command=self.run_compile,
+        ).pack(side="left")
+        ctk.CTkLabel(
+            bar, text="Ctrl+Enter or F5", text_color=C("muted"), font=ctk.CTkFont(size=12),
+        ).pack(side="left", padx=12)
+
+        # --- left: editor
+        left = ctk.CTkFrame(main, fg_color="transparent")
+        left.grid(row=1, column=0, sticky="nsew", padx=(0, 12))
+        left.grid_columnconfigure(0, weight=1)
+        left.grid_rowconfigure(1, weight=1)
+        ctk.CTkLabel(
+            left, text="SOURCE CODE  (C++)", text_color=C("muted"),
+            font=ctk.CTkFont(size=11, weight="bold"),
+        ).grid(row=0, column=0, sticky="w", pady=(0, 3))
+        self.editor = CodeEditor(
+            left, on_compile=self.run_compile, on_change=self._on_source_changed,
+            on_cursor=self._on_cursor,
+        )
+        self.editor.grid(row=1, column=0, sticky="nsew")
+
+        # --- right: phase views (stacked; the sidebar / chooser decide which is on top)
+        host = ctk.CTkFrame(main, fg_color="transparent")
+        host.grid(row=1, column=1, sticky="nsew")
+        host.grid_columnconfigure(0, weight=1)
+        host.grid_rowconfigure(0, weight=1)
+        self.lex_view = LexicalView(host, on_highlight=self._highlight, on_goto=self._goto)
+        self.syntax_view = SyntaxView(host, on_highlight=self._highlight, on_goto=self._goto)
+        self.views = {"lexical": self.lex_view, "syntax": self.syntax_view}
+        for view in self.views.values():
+            view.grid(row=0, column=0, sticky="nsew")
+
+        # --- status bar
+        self.status = ctk.CTkLabel(main, text="", anchor="w", text_color=C("muted"))
+        self.status.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        self.cursor_label = ctk.CTkLabel(main, text="Ln 1, Col 1", text_color=C("muted"))
+        self.cursor_label.grid(row=2, column=1, sticky="e", pady=(8, 0))
+
+    # ============================================================ editor events
+    def _on_cursor(self, line: int, col: int) -> None:
+        self.cursor_label.configure(text=f"Ln {line}, Col {col}")
+
+    def _on_source_changed(self) -> None:
+        """The user typed: drop stale markers, keep the colours up to date."""
+        self.editor.clear_highlight()
+        self.editor.mark_diagnostics([])
+        if self.result is not None and not self._stale:
+            self._stale = True
+            self._status("Code changed - press Compile to refresh the phase views.", "warn")
+        if self._recolor_job is not None:
+            self.after_cancel(self._recolor_job)
+        self._recolor_job = self.after(LIVE_COLOR_DELAY_MS, self._recolor_now)
+
+    def _recolor_now(self) -> None:
+        self._recolor_job = None
+        self.editor.mark_tokens(Lexer(self.editor.get_text()).tokenize().tokens)
+
+    def _highlight(self, ranges: Sequence[tuple[int, int, int]]) -> None:
+        if ranges:
+            self.editor.highlight(ranges)
+        else:
+            self.editor.clear_highlight()
+
+    def _goto(self, diag: CompileError) -> None:
+        self.editor.goto(diag.line, diag.col)
+        self.editor.highlight([(diag.line, diag.col, diag.length)])
+        self._status(str(diag), "err" if diag.is_error else "warn")
+
+    # ============================================================ commands
+    def run_compile(self) -> None:
+        source = self.editor.get_text()
+        if not source.strip():
+            self._status("Nothing to compile - the editor is empty.", "warn")
+            return
+        try:
+            result = compile_source(source)
+            self.lex_view.show(result.lex)
+            self.syntax_view.show(result)
+        except Exception as exc:  # a bug in a phase must not freeze the window
+            self._status(f"Internal compiler error: {type(exc).__name__}: {exc}", "err")
+            raise
+
+        self.result = result
+        self._stale = False
+        if self._recolor_job is not None:
+            self.after_cancel(self._recolor_job)
+            self._recolor_job = None
+        self.editor.mark_tokens(result.lex.tokens)
+        self.editor.mark_diagnostics(result.diagnostics)
+        self._update_phase_dots(result.status)
+        self.show_phase("lexical")
+
+        if result.ok:
+            self._status(f"Compiled: {len(result.lex.tokens) - 1} tokens, parse tree and AST built.", "ok")
+        else:
+            n = len(result.errors)
+            self._status(f"{n} error{'s' if n != 1 else ''} found. {result.errors[0]}", "err")
+        self._ask_which_phase(result)
+
+    def _ask_which_phase(self, result: CompilationResult) -> None:
+        if self._chooser is not None:
+            try:
+                self._chooser.destroy()
+            except Exception:
+                pass
+        self._chooser = ResultChooser(self, result, on_pick=self.show_phase)
+
+    def show_phase(self, key: str) -> None:
+        if key not in self.views:
+            return
+        self.current_phase = key
+        self.views[key].tkraise()
+        for phase_key, (_dot, btn) in self.phase_rows.items():
+            btn.configure(fg_color=C("nt_fill") if phase_key == key else "transparent")
+
+    def toggle_theme(self) -> None:
+        ctk.set_appearance_mode("dark" if self.theme_switch.get() else "light")
+        self.after(60, self._restyle)
+
+    def _restyle(self) -> None:
+        self.configure(fg_color=C("bg"))
+        self.editor.refresh_theme()
+        self.lex_view.refresh_theme()
+        self.syntax_view.refresh_theme()
+
+    # ============================================================ status
+    def _update_phase_dots(self, status: dict[str, str]) -> None:
+        for key, (dot, _btn) in self.phase_rows.items():
+            dot.configure(text_color=C(_DOT_COLORS.get(status.get(key, "pending"), "muted")))
+
+    def _status(self, text: str, kind: str = "info") -> None:
+        color = {"ok": "ok", "err": "err", "warn": "warn"}.get(kind, "muted")
+        self.status.configure(text=text, text_color=C(color))
 
 
-def main(argv: list[str] | None = None) -> int:
-    argv = sys.argv[1:] if argv is None else argv
-    if argv and argv[0] == "--cli":
-        return run_cli(" ".join(argv[1:]))
-
-    try:
-        from gui.app import run
-    except ModuleNotFoundError as exc:
-        if exc.name == "customtkinter":
-            print("customtkinter is not installed. Run:  pip install -r requirements.txt")
-            return 1
-        raise
-    run()
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+def run() -> None:
+    App().mainloop()
