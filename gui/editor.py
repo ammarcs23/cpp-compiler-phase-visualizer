@@ -203,9 +203,9 @@ class CodeEditor(ctk.CTkFrame):
         groups: dict[str, list[str]] = {}
         for tok in tokens:
             tag = self.TOKEN_TAGS.get(tok.category)
-            if tag is None or not tok.lexeme:
+            if tag is None or not tok.lexeme or tok.length <= 0:
                 continue
-            groups.setdefault(tag, []).extend(self._span(tok.line, tok.col, len(tok.lexeme)))
+            groups.setdefault(tag, []).extend(self._span(tok.line, tok.col, tok.length))
         for tag, indexes in groups.items():
             # CTkTextbox.tag_add takes exactly one (start, end) pair per call
             for i in range(0, len(indexes), 2):

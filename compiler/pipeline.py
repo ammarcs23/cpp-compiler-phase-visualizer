@@ -11,6 +11,7 @@ from typing import Optional
 from .errors import CompileError
 from .lexer import LexResult, Lexer
 from .parser import ParseResult, Parser
+from .scopes import ScopeTable, build_scope_table
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,7 @@ class CompilationResult:
     lex: LexResult
     parse: Optional[ParseResult]  # None when lexical analysis failed
     status: dict[str, str]  # phase key -> "ok" | "warning" | "error" | "skipped" | "locked"
+    scopes: Optional[ScopeTable] = None  # scoped symbol table; built when the parse succeeded
 
     @property
     def diagnostics(self) -> list[CompileError]:
@@ -70,4 +72,5 @@ def compile_source(source: str) -> CompilationResult:
 
     parse = Parser(lex.tokens).parse()
     status["syntax"] = "error" if parse.errors else "ok"
-    return CompilationResult(source, lex, parse, status)
+    scopes = build_scope_table(parse.ast) if parse.ast is not None else None
+    return CompilationResult(source, lex, parse, status, scopes)

@@ -1,4 +1,4 @@
-"""Compiler Visualizer.
+"""Compiler Visualizer - entry point.
 
     python main.py                       start the GUI
     python main.py --cli file.cpp        run the compiler core in the terminal

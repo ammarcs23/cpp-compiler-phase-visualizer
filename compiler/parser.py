@@ -92,6 +92,7 @@ NOT SUPPORTED YET
   '#define' and other directives.
 """
 
+MAX_ERRORS = 15  # stop reporting after this many (the rest is usually noise)
 MAX_NEST = 60  # nesting limit for parentheses, blocks and prefix operators
 
 BINARY_LEVELS: tuple[tuple[str, tuple[T, ...]], ...] = (
@@ -189,20 +190,86 @@ class Parser:
         self.nest = 0
         self.stack: list[str] = []
         self.trace: list[TraceEvent] = []
+        self.errors: list[CompileError] = []
+        self.recovered = 0  # tokens skipped while recovering
+        self._eof_reported = False
+        self._last_restart = -1
 
     # ------------------------------------------------------------ public API
     def parse(self) -> ParseResult:
         try:
             tree, ast = self._translation_unit()
         except ParseError as exc:
-            self._log("error", exc.error.message)
-            return ParseResult(None, None, self.trace, [exc.error])
+            self._report(exc.error)
+            return ParseResult(None, None, self.trace, self.errors)
         except RecursionError:
             tok = self._peek()
             err = CompileError("syntax", "Code is nested too deeply", tok.line, tok.col)
             self._log("error", err.message)
-            return ParseResult(None, None, self.trace, [err])
+            return ParseResult(None, None, self.trace, self.errors + [err])
+        if self.errors:
+            return ParseResult(None, None, self.trace, self.errors)
         return ParseResult(tree, ast, self.trace, [])
+
+    # ------------------------------------------------- error recovery (panic mode)
+    def _report(self, error: CompileError) -> bool:
+        """Record an error. False if it only repeats the previous one (a follow-up error)."""
+        last = self.errors[-1] if self.errors else None
+        if last is not None and (last.line, last.col) == (error.line, error.col):
+            return False
+        if "never closed" in error.message:
+            if self._eof_reported:
+                return False
+            self._eof_reported = True
+        self._log("error", error.message)
+        self.errors.append(error)
+        return True
+
+    def _recover(self, stack_len: int, nest: int, in_block: bool) -> None:
+        """Panic mode: drop tokens until a safe place to restart.
+
+        Inside a block we stop after the next ';' or just before the '}' that
+        closes the block. At the top level we also stop after a whole '{ ... }'.
+        A *missing* ';' at the end of a line is the easy case: the next line
+        already starts a new statement, so nothing is skipped at all.
+        """
+        del self.stack[stack_len:]
+        self.nest = nest
+        start = self.pos
+        last = self.errors[-1] if self.errors else None
+        tok = self._peek()
+        missing_at_line_end = (
+            last is not None and last.message.startswith("Expected ';'") and tok.line > last.line
+            and not self._is(T.EOF) and start != self._last_restart
+        )
+        self._last_restart = start
+        if missing_at_line_end:
+            self._log("recover", f"Panic mode: nothing to skip - the next statement starts at line {tok.line}")
+            return
+        depth = 0
+        while not self._is(T.EOF):
+            t = self._peek().type
+            if t == T.LBRACE:
+                depth += 1
+            elif t == T.RBRACE:
+                if depth == 0:
+                    if in_block:
+                        break  # belongs to the enclosing block
+                else:
+                    depth -= 1
+                    if depth == 0:
+                        self.pos += 1  # a whole { ... } was skipped: the statement is over
+                        break
+            elif t == T.SEMICOLON and depth == 0:
+                self.pos += 1
+                break
+            self.pos += 1
+        if self.pos == start and not self._is(T.EOF) and not (in_block and self._is(T.RBRACE)):
+            self.pos += 1  # always make progress
+        skipped = self.pos - start
+        self.recovered += skipped
+        where = f"line {self._peek().line}" if not self._is(T.EOF) else "the end of the file"
+        self._log("recover", f"Panic mode: skipped {skipped} token(s), continuing at {where}")
 
     # --------------------------------------------------------- infrastructure
     def _peek(self, ahead: int = 0) -> Token:
@@ -260,7 +327,7 @@ class Parser:
         return f"'{tok.lexeme}'"
 
     def _err(self, message: str, tok: Token) -> ParseError:
-        return ParseError(CompileError("syntax", message, tok.line, tok.col, max(1, len(tok.lexeme))))
+        return ParseError(CompileError("syntax", message, tok.line, tok.col, max(1, tok.length)))
 
     def _expected(self, what: str, context: str = "") -> ParseError:
         tok = self._peek()
@@ -273,7 +340,7 @@ class Parser:
         if prev is not None and tok.line > prev.line:
             # The thing is missing at the END of the previous line, so point there.
             return ParseError(
-                CompileError("syntax", f"Expected {what}{ctx}", prev.line, prev.col + len(prev.lexeme), 1)
+                CompileError("syntax", f"Expected {what}{ctx}", prev.line, prev.col + prev.length, 1)
             )
         return self._err(f"Expected {what}{ctx}, but found {self._desc(tok)}", tok)
 
@@ -283,7 +350,15 @@ class Parser:
         node = _pt("translation_unit")
         items: list[TreeNode] = []
         while not self._is(T.EOF):
-            tree, ast = self._external_declaration()
+            mark = (len(self.stack), self.nest)
+            try:
+                tree, ast = self._external_declaration()
+            except ParseError as exc:
+                self._report(exc.error)
+                if len(self.errors) >= MAX_ERRORS:
+                    break
+                self._recover(*mark, in_block=False)
+                continue
             node.children.append(tree)
             if ast is not None:
                 items.append(ast)
@@ -451,10 +526,12 @@ class Parser:
             node.children.append(leaf)
             ref = "&"
         name = ""
+        name_tok: Optional[Token] = None
         if self._is(T.IDENTIFIER):
             tok, leaf = self._take()
             node.children.append(leaf)
             name = tok.lexeme
+            name_tok = tok
         if self._is(T.LBRACKET):
             _, lb = self._take()
             _, rb = self._expect(T.RBRACKET, "']'", "in the array parameter")
@@ -462,7 +539,7 @@ class Parser:
             name += "[]"
         self._leave()
         label = f"param {type_name}{ref} {name}".rstrip()
-        return node, _ast("Param", label, "ident")
+        return node, _ast("Param", label, "ident", token=name_tok)
 
     def _declaration(self) -> R:
         self._enter("declaration")
@@ -553,7 +630,15 @@ class Parser:
                     "syntax", "This '{' is never closed: expected '}' before the end of the file",
                     open_tok.line, open_tok.col, 1,
                 ))
-            tree, ast = self._statement()
+            mark = (len(self.stack), self.nest)
+            try:
+                tree, ast = self._statement()
+            except ParseError as exc:
+                self._report(exc.error)
+                if len(self.errors) >= MAX_ERRORS:
+                    raise ParseError(exc.error)
+                self._recover(*mark, in_block=True)
+                continue
             node.children.append(tree)
             if ast is not None:
                 stmts.append(ast)

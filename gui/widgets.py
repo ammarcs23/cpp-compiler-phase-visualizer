@@ -105,6 +105,7 @@ class DataTable(ctk.CTkFrame):
         columns: Sequence[tuple[str, str, int, str]],  # (id, title, width, anchor)
         stretch: str = "",
         on_select: Optional[Callable[[str], None]] = None,
+        rows: int = 10,
     ) -> None:
         super().__init__(master, fg_color=C("panel"), corner_radius=8)
         self.on_select = on_select
@@ -114,7 +115,7 @@ class DataTable(ctk.CTkFrame):
         style_treeview(self)
         self.tree = ttk.Treeview(
             self, columns=[c[0] for c in columns], show="headings",
-            style="CV.Treeview", selectmode="browse",
+            style="CV.Treeview", selectmode="browse", height=rows,
         )
         for col_id, title, width, anchor in columns:
             self.tree.heading(col_id, text=title, anchor=anchor)
@@ -151,3 +152,29 @@ class DataTable(ctk.CTkFrame):
         self.tree.selection_set(iid)
         self.tree.focus(iid)
         self.tree.see(iid)
+
+
+class TabRows(ctk.CTkFrame):
+    """Tab buttons laid out in several rows (one segmented button per row).
+
+    Many tabs do not fit in one row of a narrow window, so the names are given
+    as a list of rows. Exactly one tab is selected across all rows.
+    """
+
+    def __init__(self, master, rows: Sequence[Sequence[str]], command: Callable[[str], None]) -> None:
+        super().__init__(master, fg_color="transparent")
+        self.command = command
+        self.names = [list(r) for r in rows]
+        self.buttons: list[ctk.CTkSegmentedButton] = []
+        for i, names in enumerate(rows):
+            btn = ctk.CTkSegmentedButton(self, values=list(names), command=self._clicked)
+            btn.grid(row=i, column=0, sticky="w", pady=(0, 4) if i < len(rows) - 1 else 0)
+            self.buttons.append(btn)
+
+    def _clicked(self, name: str) -> None:
+        self.set(name)
+        self.command(name)
+
+    def set(self, name: str) -> None:
+        for btn, names in zip(self.buttons, self.names):
+            btn.set(name if name in names else "")

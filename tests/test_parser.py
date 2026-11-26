@@ -296,9 +296,11 @@ class TraceTests(unittest.TestCase):
         pos = [e.pos for e in ok(FULL).parse.trace]
         self.assertEqual(pos, sorted(pos))
 
-    def test_error_step_is_last(self):
+    def test_error_step_is_logged_then_parser_recovers(self):
         res = compile_source("int main() { x = ; }")
-        self.assertEqual(res.parse.trace[-1].kind, "error")
+        kinds = [e.kind for e in res.parse.trace]
+        self.assertIn("error", kinds)
+        self.assertEqual(kinds[kinds.index("error") + 1], "recover")
 
 
 if __name__ == "__main__":

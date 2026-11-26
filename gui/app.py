@@ -17,13 +17,14 @@ from compiler.lexer import Lexer
 
 from .chooser import ResultChooser
 from .editor import CodeEditor
+from .lab_view import GrammarLabView
 from .lexical_view import LexicalView
 from .syntax_view import SyntaxView
 from .theme import C
 from .tree_canvas import TreeCanvas  # noqa: F401  (kept so a missing module fails at start-up)
 
 APP_NAME = "Compiler Visualizer"
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.3.0"
 
 STARTER_CODE = """\
 #include <iostream>
@@ -61,6 +62,7 @@ class App(ctk.CTk):
         self.result: Optional[CompilationResult] = None
         self.current_phase = "lexical"
         self.phase_rows: dict[str, tuple[ctk.CTkLabel, ctk.CTkButton]] = {}
+        self.tool_buttons: dict[str, ctk.CTkButton] = {}
         self._chooser: Optional[ResultChooser] = None
         self._recolor_job: Optional[str] = None
         self._stale = False
@@ -109,6 +111,23 @@ class App(ctk.CTk):
             btn.pack(side="left", fill="x", expand=True)
             self.phase_rows[phase.key] = (dot, btn)
 
+        ctk.CTkLabel(
+            sb, text="TOOLS", text_color=C("muted"), font=ctk.CTkFont(size=11, weight="bold"),
+        ).pack(anchor="w", padx=20, pady=(18, 6))
+        lab_row = ctk.CTkFrame(sb, fg_color="transparent")
+        lab_row.pack(fill="x", padx=10, pady=2)
+        ctk.CTkLabel(lab_row, text="●", width=18, text_color=C("accent")).pack(side="left", padx=(6, 0))
+        lab_btn = ctk.CTkButton(
+            lab_row, text="Grammar Lab", anchor="w", height=36, fg_color="transparent",
+            hover_color=C("panel2"), text_color=C("text"), command=lambda: self.show_phase("lab"),
+        )
+        lab_btn.pack(side="left", fill="x", expand=True)
+        self.tool_buttons["lab"] = lab_btn
+        ctk.CTkLabel(
+            sb, text="FIRST/FOLLOW, LL(1), shift-reduce,\nambiguity for any grammar", justify="left",
+            text_color=C("muted"), font=ctk.CTkFont(size=11),
+        ).pack(anchor="w", padx=20, pady=(0, 0))
+
         bottom = ctk.CTkFrame(sb, fg_color="transparent")
         bottom.pack(side="bottom", fill="x", padx=20, pady=18)
         self.theme_switch = ctk.CTkSwitch(
@@ -128,7 +147,7 @@ class App(ctk.CTk):
         main.grid_rowconfigure(1, weight=1)
 
         # --- toolbar: just the Compile button
-        bar = ctk.CTkFrame(main, fg_color="transparent")
+        bar = self.bar = ctk.CTkFrame(main, fg_color="transparent")
         bar.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 10))
         ctk.CTkButton(
             bar, text="▶  Compile", width=140, height=38,
@@ -139,7 +158,7 @@ class App(ctk.CTk):
         ).pack(side="left", padx=12)
 
         # --- left: editor
-        left = ctk.CTkFrame(main, fg_color="transparent")
+        left = self.left = ctk.CTkFrame(main, fg_color="transparent")
         left.grid(row=1, column=0, sticky="nsew", padx=(0, 12))
         left.grid_columnconfigure(0, weight=1)
         left.grid_rowconfigure(1, weight=1)
@@ -154,13 +173,14 @@ class App(ctk.CTk):
         self.editor.grid(row=1, column=0, sticky="nsew")
 
         # --- right: phase views (stacked; the sidebar / chooser decide which is on top)
-        host = ctk.CTkFrame(main, fg_color="transparent")
+        host = self.host = ctk.CTkFrame(main, fg_color="transparent")
         host.grid(row=1, column=1, sticky="nsew")
         host.grid_columnconfigure(0, weight=1)
         host.grid_rowconfigure(0, weight=1)
         self.lex_view = LexicalView(host, on_highlight=self._highlight, on_goto=self._goto)
         self.syntax_view = SyntaxView(host, on_highlight=self._highlight, on_goto=self._goto)
-        self.views = {"lexical": self.lex_view, "syntax": self.syntax_view}
+        self.lab_view = GrammarLabView(host)
+        self.views = {"lexical": self.lex_view, "syntax": self.syntax_view, "lab": self.lab_view}
         for view in self.views.values():
             view.grid(row=0, column=0, sticky="nsew")
 
@@ -208,7 +228,7 @@ class App(ctk.CTk):
             return
         try:
             result = compile_source(source)
-            self.lex_view.show(result.lex)
+            self.lex_view.show(result.lex, result.scopes)
             self.syntax_view.show(result)
         except Exception as exc:  # a bug in a phase must not freeze the window
             self._status(f"Internal compiler error: {type(exc).__name__}: {exc}", "err")
@@ -243,9 +263,21 @@ class App(ctk.CTk):
         if key not in self.views:
             return
         self.current_phase = key
+        lab = key == "lab"
+        # The Grammar Lab has its own inputs: it takes the whole window, without the C++ editor.
+        if lab:
+            self.left.grid_remove()
+            self.bar.grid_remove()
+            self.host.grid(row=1, column=0, columnspan=2, sticky="nsew")
+        else:
+            self.left.grid()
+            self.bar.grid()
+            self.host.grid(row=1, column=1, columnspan=1, sticky="nsew")
         self.views[key].tkraise()
         for phase_key, (_dot, btn) in self.phase_rows.items():
             btn.configure(fg_color=C("nt_fill") if phase_key == key else "transparent")
+        for tool_key, btn in self.tool_buttons.items():
+            btn.configure(fg_color=C("nt_fill") if tool_key == key else "transparent")
 
     def toggle_theme(self) -> None:
         ctk.set_appearance_mode("dark" if self.theme_switch.get() else "light")
@@ -256,6 +288,7 @@ class App(ctk.CTk):
         self.editor.refresh_theme()
         self.lex_view.refresh_theme()
         self.syntax_view.refresh_theme()
+        self.lab_view.refresh_theme()
 
     # ============================================================ status
     def _update_phase_dots(self, status: dict[str, str]) -> None:

@@ -117,6 +117,7 @@ class Token:
     col: int  # 1-based
     value: Optional[Union[int, float, str]] = None
     symbol: Optional[int] = None  # symbol-table number (identifiers only)
+    src_len: int = 0  # characters covered in the source (0 = len(lexeme)); differs for macro expansions
 
     @property
     def category(self) -> str:
@@ -139,6 +140,11 @@ class Token:
         if t == T.EOF:
             return "special"
         return "punct"
+
+    @property
+    def length(self) -> int:
+        """How many source characters this token covers (used for highlighting)."""
+        return len(self.lexeme) if self.src_len == 0 else max(0, self.src_len)
 
     @property
     def position(self) -> str:

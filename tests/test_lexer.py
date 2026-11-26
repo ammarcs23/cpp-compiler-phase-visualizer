@@ -55,8 +55,8 @@ class LexerTests(unittest.TestCase):
         self.assertEqual(suggest_header("totally_unrelated_name"), None)
 
     def test_bad_directives(self):
-        self.assertIn("Unsupported", lex("#define X 1\nint a;").errors[0].message)
-        self.assertEqual(sum(t.type == T.KEYWORD for t in lex("#define X 1\nint a;").tokens), 1)
+        self.assertIn("Unsupported", lex("#ifdef X\nint a;").errors[0].message)
+        self.assertEqual(sum(t.type == T.KEYWORD for t in lex("#ifdef X\nint a;").tokens), 1)
         self.assertIn("Unterminated header", lex("#include <iostream\n").errors[0].message)
         self.assertIn("Expected <header>", lex("#include\n").errors[0].message)
         self.assertTrue(lex("int a; #include <x>").errors)  # not at line start
