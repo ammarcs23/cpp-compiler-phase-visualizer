@@ -12,16 +12,22 @@ so each phase can be tested and extended on its own.
 |-------|--------|--------------|
 | 1. Lexical analysis | Done | Token table, symbol table, token stream, diagnostics |
 | 2. Syntax analysis | Done | Step-by-step parsing trace, parse tree, AST, grammar |
-| 3. Semantic analysis | Planned | Type and scope checking |
+| 3. Semantic analysis | Done | Decorated AST, attribute evaluation, types, conversions, SDD / SDT lab |
 | 4. Intermediate code | Planned | Three-address code |
 | 5. Optimization | Planned | Constant folding, dead-code removal |
 | 6. Code generation | Planned | Target code |
 
 ### Lexical analysis
-- Splits the source into tokens: keywords, identifiers, literals, operators, punctuation and `#include` directives.
+Tabs: **Tokens, Symbol Table, Operations, Scopes, Patterns, Preprocessor, Recovery, Token Stream.**
+- Splits the source into tokens: keywords, identifiers, literals, operators, punctuation and directives.
 - **Symbol table**: every identifier is stored once, with its category, first position, number of uses and the lines it appears on. Names from the standard library (`cout`, `endl`, ...) are flagged separately.
+- **Operations**: the `lookup` / `insert` log of the symbol table, word by word ("found", "not found, inserted"), with reserved words looked up first (Lecture 4).
+- **Scopes**: the scoped symbol table built from the program: type, kind, scope level, address (byte offset), size, array bounds, function parameters, plus the search from the current scope up to the global scope.
+- **Patterns**: token / pattern (regular expression) / lexeme table, and the relational-operator state machine that explains the lookahead for `<` vs `<=` (Lecture 3 and 5).
+- **Preprocessor**: `#define` (object-like and function-like macros) and `#undef`, with every expansion shown ("written as" and "becomes").
+- **Recovery**: what the scanner did after each lexical error (panic mode: skip characters, skip the rest of the line, and so on).
 - Selecting a token or symbol highlights it in the editor.
-- Warns about misspelled headers (for example `<isotream>`) and suggests the correct name.
+- Warns about misspelled headers (for example `<isotream>`) and misspelled keywords (`fi (a == 1)` gives "did you mean `if`?").
 - Reports invalid characters and malformed literals with line and column.
 
 ### Syntax analysis
@@ -29,17 +35,42 @@ so each phase can be tested and extended on its own.
 - **Parsing steps**: every ENTER / CHOOSE / MATCH / EXIT / ERROR step, with Play, Back and Next controls.
 - **Parse tree**: grows step by step, with a diagram view and an outline view.
 - **AST**: only what the program means, without grammar scaffolding, `;`, braces or parentheses.
+- **Derivations**: leftmost and rightmost derivation of any statement (or the whole program), one rewrite per step.
+- **Precedence**: operator precedence and associativity table generated from the parser itself, and an ambiguity demo: the same expression parsed with an ambiguous grammar (several trees) and with the layered grammar (one tree).
+- **Error recovery**: after a syntax error the parser recovers in panic mode (skips to the next `;` or `}`) and keeps checking, so one run reports every error.
 - Syntax errors are reported with their position (for example a missing `;`) and marked in the editor.
 
+### Semantic analysis
+Tabs: **Decorated AST, Evaluation Steps, Symbols & Types, Conversions, Attribute Grammar, SDT Lab, SDT Notation.**
+- **Semantic errors**: undeclared names (with "did you mean"), redeclaration, type mismatch, invalid operands, wrong argument count or type, bad `return`, assignment to `const` or a non-lvalue, array size / index / bounds, `break` outside a loop, division by zero, bad conditions.
+- **Warnings**: narrowing conversions, use before a value is given, unused variables, unreachable code, missing `main`, missing `return`.
+- **Decorated (annotated) AST**: the AST with `type`, `val` and other attributes on every node, as a table or a diagram. Selecting a node highlights it in the editor.
+- **Evaluation Steps**: every semantic rule that ran (synthesized, inherited or check), with Play / Back / Next.
+- **Symbols & Types**, **Conversions** (widening / narrowing coercions).
+- **Attribute Grammar**: the SDD (production + semantic rule) the analyzer implements; S-attributed vs L-attributed.
+- **SDT Lab**: type an expression: annotated parse tree, evaluation order, dependency graph, top-down (L-attributed) and bottom-up (postfix, value stack) translation, and the inherited attribute `L.inh` for declarations such as `int a, b, c;`.
+- **SDT Notation**: SDD vs SDT, `{ action }` syntax, synthesized and inherited attributes.
+
+### Grammar Lab (sidebar, under TOOLS)
+Type any context-free grammar and an input sentence; choose a ready-made example from the lectures. It shows:
+- **Cleanup**: left recursion removal and left factoring, step by step.
+- **First & Follow**: the sets and how they were found.
+- **LL(1) Table**: the conditions for LL(1), the table, and any conflicts.
+- **Predictive Parse**: the stack / input / action table.
+- **Derivations**: leftmost and rightmost derivation and the parse tree.
+- **Shift-Reduce**: SLR(1) item sets, ACTION/GOTO table and the shift / reduce trace.
+- **Backtracking**: the top-down parser that tries productions and undoes them.
+- **Ambiguity**: every parse tree of the sentence, with the grouping each one implies.
+
 ### Other
-- After **Compile**, a dialog asks which phase you want to look at (lexical or syntax) and shows a pass / warning / error summary for each.
+- After **Compile**, a dialog asks which phase you want to look at (lexical, syntax or semantic) and shows a pass / warning / error summary for each.
 - Code editor with line numbers, live token colouring, auto-indent and error markers.
 - Dark and light themes.
 - Shortcuts: `Ctrl+Enter` or `F5` to compile.
 
 ## Supported C++ subset
 
-- `#include <header>` and `using namespace std;`
+- `#include <header>`, `#define` / `#undef` macros and `using namespace std;`
 - Functions and parameters, blocks, `return`
 - Declarations with initializers: `int`, `float`, `double`, `char`, `bool`, `string`, `long`, `short`, `signed`, `unsigned`, `const`, arrays
 - `if` / `else`, `while`, `do ... while`, `for`, `break`, `continue`
@@ -47,7 +78,7 @@ so each phase can be tested and extended on its own.
 - `//` and `/* */` comments
 
 Not supported yet: pointers, classes and structs, templates, `switch`, the ternary operator `?:`,
-bitwise operators, member access (`.`, `->`) and directives other than `#include`.
+bitwise operators, member access (`.`, `->`) and directives other than `#include`, `#define` and `#undef`.
 
 ## Run it
 
@@ -82,24 +113,36 @@ Compiler Construction Semester Project/
 ├── compiler/               the compiler, no GUI imports
 │   ├── tokens.py           TokenType, Token, keyword tables
 │   ├── errors.py           CompileError (phase, message, line, col)
-│   ├── symbols.py          symbol table
-│   ├── lexer.py            Phase 1: scanner
+│   ├── symbols.py          symbol table and its lookup / insert log
+│   ├── scopes.py           scoped symbol table (types, levels, addresses)
+│   ├── patterns.py         token patterns and the relational-operator DFA
+│   ├── lexer.py            Phase 1: scanner, macros, error recovery
 │   ├── ast_nodes.py        parse-tree and AST nodes
-│   ├── parser.py           Phase 2: recursive-descent parser, trace, grammar
+│   ├── parser.py           Phase 2: recursive-descent parser, trace, error recovery
+│   ├── derivation.py       leftmost / rightmost derivations
+│   ├── precedence.py       precedence table and ambiguity demo
+│   ├── semantic.py         Phase 3: type checking, decorated AST, attribute steps
+│   ├── sdt.py              SDD / SDT engine for the SDT Lab
+│   ├── grammar_lab.py      FIRST/FOLLOW, LL(1), SLR(1), backtracking, ambiguity
 │   └── pipeline.py         PHASES list and compile_source()
 ├── gui/
 │   ├── app.py              main window, sidebar, toolbar
 │   ├── editor.py           code editor with line numbers and overlays
 │   ├── chooser.py          "which phase?" dialog after Compile
-│   ├── lexical_view.py     tokens, symbol table, token stream
-│   ├── syntax_view.py      parsing steps, parse tree, AST
+│   ├── lexical_view.py     tokens, symbol table, scopes, patterns, macros, recovery
+│   ├── syntax_view.py      parsing steps, parse tree, AST, derivations, precedence
+│   ├── semantic_view.py    decorated AST, steps, symbols, SDD, SDT Lab
+│   ├── lab_view.py         Grammar Lab
 │   ├── tree_panel.py       tree viewer (diagram / outline)
 │   ├── tree_canvas.py      zoomable tree drawing
 │   ├── widgets.py          shared table, banner and message widgets
 │   └── theme.py            dark and light palettes
 └── tests/
     ├── test_lexer.py
-    └── test_parser.py
+    ├── test_parser.py
+    ├── test_extras.py      symbol table log, scopes, macros, derivations, precedence
+    ├── test_lab.py         Grammar Lab
+    └── test_semantic.py    semantic errors, decorated tree, SDT
 ```
 
 ## Adding the next phase
@@ -110,7 +153,6 @@ Compiler Construction Semester Project/
 
 ## Roadmap
 
-- Semantic analysis: symbol table with types and scopes, type checking
 - Intermediate code generation (three-address code)
 - Optimization
 - Code generation
