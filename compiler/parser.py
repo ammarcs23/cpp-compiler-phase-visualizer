@@ -683,7 +683,7 @@ class Parser:
     def _return(self) -> R:
         self._enter("return_statement")
         self._log("rule", "statement → 'return' expression? ';'")
-        _, kw = self._take()
+        kw_tok, kw = self._take()
         kids = [kw]
         children: list[TreeNode] = []
         if not self._is(T.SEMICOLON):
@@ -693,15 +693,15 @@ class Parser:
         _, semi = self._expect(T.SEMICOLON, "';'", "after the return statement")
         kids.append(semi)
         self._leave()
-        return _pt("return_statement", kids), _ast("Return", "return", "stmt", children)
+        return _pt("return_statement", kids), _ast("Return", "return", "stmt", children, token=kw_tok)
 
     def _jump(self) -> R:
         word = self._peek().lexeme
         self._enter(f"{word}_statement")
-        _, kw = self._take()
+        kw_tok, kw = self._take()
         _, semi = self._expect(T.SEMICOLON, "';'", f"after '{word}'")
         self._leave()
-        return _pt(f"{word}_statement", [kw, semi]), _ast("Jump", word, "stmt")
+        return _pt(f"{word}_statement", [kw, semi]), _ast("Jump", word, "stmt", token=kw_tok)
 
     def _paren_condition(self, keyword: str) -> tuple[list[TreeNode], TreeNode]:
         _, lp = self._expect(T.LPAREN, "'('", f"after '{keyword}'")

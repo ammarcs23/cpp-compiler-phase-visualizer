@@ -69,6 +69,7 @@ class RecoveryTests(unittest.TestCase):
 
 SCOPES_SRC = """int g = 1;
 int add(int a, float b[]);
+float fa[2];
 int main()
 {
     int x, y;
@@ -77,7 +78,7 @@ int main()
         double arr[10];
     }
     for (int i = 0; i < 3; i++) { y = i; }
-    return add(x, g);
+    return add(x, fa);
 }
 """
 

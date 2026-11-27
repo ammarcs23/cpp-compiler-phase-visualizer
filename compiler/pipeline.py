@@ -12,6 +12,7 @@ from .errors import CompileError
 from .lexer import LexResult, Lexer
 from .parser import ParseResult, Parser
 from .scopes import ScopeTable, build_scope_table
+from .semantic import SemanticResult, analyze
 
 
 @dataclass(frozen=True)
@@ -24,7 +25,7 @@ class PhaseInfo:
 PHASES = (
     PhaseInfo("lexical", "Lexical Analysis", True),
     PhaseInfo("syntax", "Syntax Analysis", True),
-    PhaseInfo("semantic", "Semantic Analysis", False),
+    PhaseInfo("semantic", "Semantic Analysis", True),
     PhaseInfo("icg", "Intermediate Code", False),
     PhaseInfo("optimize", "Optimization", False),
     PhaseInfo("codegen", "Code Generation", False),
@@ -38,6 +39,7 @@ class CompilationResult:
     parse: Optional[ParseResult]  # None when lexical analysis failed
     status: dict[str, str]  # phase key -> "ok" | "warning" | "error" | "skipped" | "locked"
     scopes: Optional[ScopeTable] = None  # scoped symbol table; built when the parse succeeded
+    semantic: Optional[SemanticResult] = None  # Phase 3; runs only when the parse succeeded
 
     @property
     def diagnostics(self) -> list[CompileError]:
@@ -45,6 +47,8 @@ class CompilationResult:
         items = list(self.lex.diagnostics)
         if self.parse is not None:
             items += self.parse.errors
+        if self.semantic is not None:
+            items += self.semantic.diagnostics
         return items
 
     @property
@@ -58,6 +62,12 @@ class CompilationResult:
     @property
     def ok(self) -> bool:
         return not self.errors
+
+    @property
+    def syntax_ok(self) -> bool:
+        """True when the lexer and parser found no errors (semantic errors are not counted)."""
+        return not any(d.is_error for d in self.lex.diagnostics) and (
+            self.parse is not None and not self.parse.errors)
 
 
 def compile_source(source: str) -> CompilationResult:
@@ -73,4 +83,10 @@ def compile_source(source: str) -> CompilationResult:
     parse = Parser(lex.tokens).parse()
     status["syntax"] = "error" if parse.errors else "ok"
     scopes = build_scope_table(parse.ast) if parse.ast is not None else None
-    return CompilationResult(source, lex, parse, status, scopes)
+    semantic = None
+    if parse.ast is not None and not parse.errors:
+        semantic = analyze(parse.ast, scopes)
+        status["semantic"] = "error" if semantic.errors else ("warning" if semantic.warnings else "ok")
+    else:
+        status["semantic"] = "skipped"
+    return CompilationResult(source, lex, parse, status, scopes, semantic)

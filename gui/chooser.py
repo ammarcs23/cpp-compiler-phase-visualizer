@@ -56,6 +56,20 @@ class ResultChooser(ctk.CTkToplevel):
             "Checks the grammar step by step and builds the parse tree and AST.", "View parsing & trees",
         )
 
+        sem = result.semantic
+        if sem is None:
+            sem_summary = "Not run: fix the syntax errors first."
+        elif sem.errors:
+            e = sem.errors[0]
+            sem_summary = f"{len(sem.errors)} error(s). Line {e.line}: {_clip(e.message, 60)}"
+        else:
+            sem_summary = (f"{len(sem.steps)} rules evaluated · {len(sem.symbols)} symbols typed · "
+                           f"{len(sem.warnings)} warnings")
+        self._card(
+            "semantic", "3  Semantic Analysis", result.status.get("semantic", "skipped"), sem_summary,
+            "Type and scope checking, decorated AST, attribute grammar and SDT.", "View semantic analysis",
+        )
+
         ctk.CTkLabel(self, text="You can switch phases later from the pipeline list on the left.",
                      text_color=C("muted"), font=ctk.CTkFont(size=12)).pack(anchor="w", padx=24, pady=(4, 6))
         ctk.CTkButton(self, text="Close", width=90, fg_color=C("panel2"), text_color=C("text"),

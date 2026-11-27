@@ -43,7 +43,7 @@ int main()
 
 def ok(src):
     res = compile_source(src)
-    assert res.ok, [str(e) for e in res.errors]
+    assert res.syntax_ok, [str(e) for e in res.errors]  # these tests are about syntax only
     return res
 
 
@@ -95,7 +95,7 @@ class ProgramTests(unittest.TestCase):
         self.assertIn("declare const int", labels)
 
     def test_empty_file_is_a_valid_translation_unit(self):
-        self.assertTrue(compile_source("").ok)
+        self.assertTrue(compile_source("").syntax_ok)
 
     def test_parse_tree_leaves_are_the_tokens_in_order(self):
         res = ok(FULL)
@@ -259,7 +259,7 @@ class SyntaxErrorTests(unittest.TestCase):
         res = ok(MINIMAL)
         self.assertEqual(res.status["lexical"], "ok")
         self.assertEqual(res.status["syntax"], "ok")
-        self.assertEqual(res.status["semantic"], "locked")
+        self.assertEqual(res.status["semantic"], "ok")
 
     def test_deep_nesting_is_an_error_not_a_crash(self):
         for src in ("int main() { x = " + "(" * 500 + "1" + ")" * 500 + "; }",
@@ -271,7 +271,7 @@ class SyntaxErrorTests(unittest.TestCase):
 
     def test_long_flat_expression(self):
         src = "int main() { x = " + " + ".join(["1"] * 2000) + "; }"
-        self.assertTrue(compile_source(src).ok)
+        self.assertTrue(compile_source(src).syntax_ok)
 
 
 class TraceTests(unittest.TestCase):
