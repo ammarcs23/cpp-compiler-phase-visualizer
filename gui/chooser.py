@@ -70,6 +70,16 @@ class ResultChooser(ctk.CTkToplevel):
             "Type and scope checking, decorated AST, attribute grammar and SDT.", "View semantic analysis",
         )
 
+        icg = result.icg
+        if icg is None:
+            icg_summary = "Not run: fix the errors above first."
+        else:
+            icg_summary = f"{len(icg.real)} instructions · {icg.temps} temporaries · {len(icg.blocks)} basic blocks"
+        self._card(
+            "icg", "4  Intermediate Code", result.status.get("icg", "skipped"), icg_summary,
+            "Three-address code, quadruples / triples, basic blocks and the flow graph.", "View intermediate code",
+        )
+
         ctk.CTkLabel(self, text="You can switch phases later from the pipeline list on the left.",
                      text_color=C("muted"), font=ctk.CTkFont(size=12)).pack(anchor="w", padx=24, pady=(4, 6))
         ctk.CTkButton(self, text="Close", width=90, fg_color=C("panel2"), text_color=C("text"),

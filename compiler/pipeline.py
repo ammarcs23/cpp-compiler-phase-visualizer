@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from .errors import CompileError
+from .icg import ICGResult, generate_from
 from .lexer import LexResult, Lexer
 from .parser import ParseResult, Parser
 from .scopes import ScopeTable, build_scope_table
@@ -26,7 +27,7 @@ PHASES = (
     PhaseInfo("lexical", "Lexical Analysis", True),
     PhaseInfo("syntax", "Syntax Analysis", True),
     PhaseInfo("semantic", "Semantic Analysis", True),
-    PhaseInfo("icg", "Intermediate Code", False),
+    PhaseInfo("icg", "Intermediate Code", True),
     PhaseInfo("optimize", "Optimization", False),
     PhaseInfo("codegen", "Code Generation", False),
 )
@@ -40,6 +41,7 @@ class CompilationResult:
     status: dict[str, str]  # phase key -> "ok" | "warning" | "error" | "skipped" | "locked"
     scopes: Optional[ScopeTable] = None  # scoped symbol table; built when the parse succeeded
     semantic: Optional[SemanticResult] = None  # Phase 3; runs only when the parse succeeded
+    icg: Optional[ICGResult] = None  # Phase 4; runs only when there are no semantic errors
 
     @property
     def diagnostics(self) -> list[CompileError]:
@@ -89,4 +91,10 @@ def compile_source(source: str) -> CompilationResult:
         status["semantic"] = "error" if semantic.errors else ("warning" if semantic.warnings else "ok")
     else:
         status["semantic"] = "skipped"
-    return CompilationResult(source, lex, parse, status, scopes, semantic)
+    icg = None
+    if semantic is not None and not semantic.errors:
+        icg = generate_from(semantic)
+        status["icg"] = "warning" if icg is not None and icg.notes else "ok"
+    else:
+        status["icg"] = "skipped"
+    return CompilationResult(source, lex, parse, status, scopes, semantic, icg)
