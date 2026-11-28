@@ -14,7 +14,7 @@ so each phase can be tested and extended on its own.
 | 2. Syntax analysis | Done | Step-by-step parsing trace, parse tree, AST, grammar |
 | 3. Semantic analysis | Done | Decorated AST, attribute evaluation, types, conversions, SDD / SDT lab |
 | 4. Intermediate code | Done | Three-address code, quadruples / triples, basic blocks, flow graph |
-| 5. Optimization | Planned | Constant folding, dead-code removal |
+| 5. Optimization | Done | Constant folding / propagation, CSE, loop-invariant code, dead code, jump optimization |
 | 6. Code generation | Planned | Target code |
 
 ### Lexical analysis
@@ -61,6 +61,16 @@ Tabs: **Three-Address Code, Quadruples, Triples, Indirect Triples, Basic Blocks,
 - **Address Tree**: the AST with the `addr` attribute of every expression.
 - **Expression Lab**: one expression as postfix, DAG (shared sub-expressions) and TAC from the tree versus the DAG.
 
+### Optimization
+Tabs: **Before / After, Optimized Code, Pass Log, Passes, Data Flow, Flow Graph, Quadruples, Techniques.**
+- Ten passes: constant propagation, copy propagation, constant folding, algebraic simplification, strength reduction, common sub-expressions, jump optimization, unreachable code, loop-invariant code motion and dead code elimination. They run in rounds until nothing changes.
+- **Before / After**: the two versions side by side (red = removed, orange = changed, green = new or moved).
+- **Pass Log**: every single change with the reason ("`b` is the constant 4 at this point"); filter by pass.
+- **Passes**: switch passes on or off and optimize again, to see what each one contributes.
+- **Data Flow**: liveness analysis (USE, DEF, IN, OUT per basic block) that finds the dead code.
+- **Flow Graph**: the control-flow graph before or after optimization.
+- Safe by design: globals, reference parameters and the results of `&&` / `||` are never touched, and divisions are never moved out of a loop. The tests run the three-address code before and after optimization in a small interpreter and compare the output.
+
 ### Grammar Lab (sidebar, under TOOLS)
 Type any context-free grammar and an input sentence; choose a ready-made example from the lectures. It shows:
 - **Cleanup**: left recursion removal and left factoring, step by step.
@@ -73,7 +83,7 @@ Type any context-free grammar and an input sentence; choose a ready-made example
 - **Ambiguity**: every parse tree of the sentence, with the grouping each one implies.
 
 ### Other
-- After **Compile**, a dialog asks which phase you want to look at (lexical, syntax, semantic or intermediate code) and shows a pass / warning / error summary for each.
+- After **Compile**, a dialog asks which phase you want to look at (lexical, syntax, semantic, intermediate code or optimization) and shows a pass / warning / error summary for each.
 - Code editor with line numbers, live token colouring, auto-indent and error markers.
 - Dark and light themes.
 - Shortcuts: `Ctrl+Enter` or `F5` to compile.
@@ -134,6 +144,7 @@ Compiler Construction Semester Project/
 │   ├── semantic.py         Phase 3: type checking, decorated AST, attribute steps
 │   ├── sdt.py              SDD / SDT engine for the SDT Lab
 │   ├── icg.py              Phase 4: three-address code, quads / triples, blocks
+│   ├── optimizer.py        Phase 5: optimization passes, liveness, change log
 │   ├── grammar_lab.py      FIRST/FOLLOW, LL(1), SLR(1), backtracking, ambiguity
 │   └── pipeline.py         PHASES list and compile_source()
 ├── gui/
@@ -144,6 +155,7 @@ Compiler Construction Semester Project/
 │   ├── syntax_view.py      parsing steps, parse tree, AST, derivations, precedence
 │   ├── semantic_view.py    decorated AST, steps, symbols, SDD, SDT Lab
 │   ├── icg_view.py         TAC, quads / triples, blocks, flow graph, Expression Lab
+│   ├── optimize_view.py    before / after, pass log, pass switches, data flow
 │   ├── lab_view.py         Grammar Lab
 │   ├── tree_panel.py       tree viewer (diagram / outline)
 │   ├── tree_canvas.py      zoomable tree drawing
@@ -155,7 +167,9 @@ Compiler Construction Semester Project/
     ├── test_extras.py      symbol table log, scopes, macros, derivations, precedence
     ├── test_lab.py         Grammar Lab
     ├── test_semantic.py    semantic errors, decorated tree, SDT
-    └── test_icg.py         three-address code, quads / triples, blocks
+    ├── test_icg.py         three-address code, quads / triples, blocks
+    ├── test_optimizer.py   optimization passes + same-output checks
+    └── tac_vm.py           tiny interpreter for three-address code (used by the tests)
 ```
 
 ## Adding the next phase
@@ -166,6 +180,5 @@ Compiler Construction Semester Project/
 
 ## Roadmap
 
-- Optimization
 - Code generation
 - Standalone Windows installer (PyInstaller and Inno Setup), planned once all phases are done
