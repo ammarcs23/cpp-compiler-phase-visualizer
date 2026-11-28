@@ -80,6 +80,17 @@ class ResultChooser(ctk.CTkToplevel):
             "Three-address code, quadruples / triples, basic blocks and the flow graph.", "View intermediate code",
         )
 
+        opt = result.opt
+        if opt is None:
+            opt_summary = "Not run: fix the errors above first."
+        else:
+            n0, n1 = len(opt.before.real), len(opt.after.real)
+            opt_summary = f"{n0} → {n1} instructions · {len(opt.steps)} changes"
+        self._card(
+            "optimize", "5  Optimization", result.status.get("optimize", "skipped"), opt_summary,
+            "Constant folding, common sub-expressions, loop-invariant code, dead code and more.", "View optimization",
+        )
+
         ctk.CTkLabel(self, text="You can switch phases later from the pipeline list on the left.",
                      text_color=C("muted"), font=ctk.CTkFont(size=12)).pack(anchor="w", padx=24, pady=(4, 6))
         ctk.CTkButton(self, text="Close", width=90, fg_color=C("panel2"), text_color=C("text"),

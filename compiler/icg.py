@@ -225,6 +225,7 @@ class _Gen:
         self.global_names: set[str] = set()
         self.by_pos = {(s.line, s.col): s for s in symbols if s.index is not None}
         self.by_index = {f"#{s.index}": s for s in symbols if s.index is not None}
+        self.global_set = {s.name for s in symbols if s.level <= 1 and s.kind != "function"}
         self.loops: list[tuple[str, str]] = []  # (continue label, break label)
         self.ret_type = "int"
         self.pos = (0, 0, 1)
@@ -680,7 +681,7 @@ class _Gen:
         name = n.label.replace("function", "", 1).split(":")[0].strip()
         self.func = name
         self.ntemp = 0
-        self.used_names = {}
+        self.used_names = dict.fromkeys(self.global_set, 1)  # a local never reuses a global's name
         self.loops = []
         self.pos = (n.line, n.col, n.length)
         self.node_label = n.label

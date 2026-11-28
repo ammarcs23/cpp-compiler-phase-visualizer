@@ -20,13 +20,14 @@ from .editor import CodeEditor
 from .lab_view import GrammarLabView
 from .lexical_view import LexicalView
 from .icg_view import IcgView
+from .optimize_view import OptimizeView
 from .semantic_view import SemanticView
 from .syntax_view import SyntaxView
 from .theme import C
 from .tree_canvas import TreeCanvas  # noqa: F401  (kept so a missing module fails at start-up)
 
 APP_NAME = "Compiler Visualizer"
-APP_VERSION = "0.5.0"
+APP_VERSION = "0.6.0"
 
 STARTER_CODE = """\
 #include <iostream>
@@ -183,9 +184,10 @@ class App(ctk.CTk):
         self.syntax_view = SyntaxView(host, on_highlight=self._highlight, on_goto=self._goto)
         self.sem_view = SemanticView(host, on_highlight=self._highlight, on_goto=self._goto)
         self.icg_view = IcgView(host, on_highlight=self._highlight)
+        self.opt_view = OptimizeView(host, on_highlight=self._highlight)
         self.lab_view = GrammarLabView(host)
         self.views = {"lexical": self.lex_view, "syntax": self.syntax_view, "semantic": self.sem_view,
-                      "icg": self.icg_view,
+                      "icg": self.icg_view, "optimize": self.opt_view,
                       "lab": self.lab_view}
         for view in self.views.values():
             view.grid(row=0, column=0, sticky="nsew")
@@ -238,6 +240,7 @@ class App(ctk.CTk):
             self.syntax_view.show(result)
             self.sem_view.show(result)
             self.icg_view.show(result)
+            self.opt_view.show(result)
         except Exception as exc:  # a bug in a phase must not freeze the window
             self._status(f"Internal compiler error: {type(exc).__name__}: {exc}", "err")
             raise
@@ -253,7 +256,7 @@ class App(ctk.CTk):
         self.show_phase("lexical")
 
         if result.ok:
-            self._status(f"Compiled: {len(result.lex.tokens) - 1} tokens, parse tree, AST and three-address code built.", "ok")
+            self._status(f"Compiled: {len(result.lex.tokens) - 1} tokens, parse tree, AST, three-address code and optimization done.", "ok")
         else:
             n = len(result.errors)
             self._status(f"{n} error{'s' if n != 1 else ''} found. {result.errors[0]}", "err")
@@ -298,6 +301,7 @@ class App(ctk.CTk):
         self.syntax_view.refresh_theme()
         self.sem_view.refresh_theme()
         self.icg_view.refresh_theme()
+        self.opt_view.refresh_theme()
         self.lab_view.refresh_theme()
 
     # ============================================================ status

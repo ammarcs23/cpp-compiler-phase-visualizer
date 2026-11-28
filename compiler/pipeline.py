@@ -10,6 +10,7 @@ from typing import Optional
 
 from .errors import CompileError
 from .icg import ICGResult, generate_from
+from .optimizer import OptResult, optimize
 from .lexer import LexResult, Lexer
 from .parser import ParseResult, Parser
 from .scopes import ScopeTable, build_scope_table
@@ -28,7 +29,7 @@ PHASES = (
     PhaseInfo("syntax", "Syntax Analysis", True),
     PhaseInfo("semantic", "Semantic Analysis", True),
     PhaseInfo("icg", "Intermediate Code", True),
-    PhaseInfo("optimize", "Optimization", False),
+    PhaseInfo("optimize", "Optimization", True),
     PhaseInfo("codegen", "Code Generation", False),
 )
 
@@ -42,6 +43,7 @@ class CompilationResult:
     scopes: Optional[ScopeTable] = None  # scoped symbol table; built when the parse succeeded
     semantic: Optional[SemanticResult] = None  # Phase 3; runs only when the parse succeeded
     icg: Optional[ICGResult] = None  # Phase 4; runs only when there are no semantic errors
+    opt: Optional[OptResult] = None  # Phase 5; runs on the three-address code
 
     @property
     def diagnostics(self) -> list[CompileError]:
@@ -97,4 +99,10 @@ def compile_source(source: str) -> CompilationResult:
         status["icg"] = "warning" if icg is not None and icg.notes else "ok"
     else:
         status["icg"] = "skipped"
-    return CompilationResult(source, lex, parse, status, scopes, semantic, icg)
+    opt = None
+    if icg is not None and semantic is not None:
+        opt = optimize(icg, semantic.symbols)
+        status["optimize"] = "ok"
+    else:
+        status["optimize"] = "skipped"
+    return CompilationResult(source, lex, parse, status, scopes, semantic, icg, opt)
