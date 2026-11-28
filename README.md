@@ -13,7 +13,7 @@ so each phase can be tested and extended on its own.
 | 1. Lexical analysis | Done | Token table, symbol table, token stream, diagnostics |
 | 2. Syntax analysis | Done | Step-by-step parsing trace, parse tree, AST, grammar |
 | 3. Semantic analysis | Done | Decorated AST, attribute evaluation, types, conversions, SDD / SDT lab |
-| 4. Intermediate code | Planned | Three-address code |
+| 4. Intermediate code | Done | Three-address code, quadruples / triples, basic blocks, flow graph |
 | 5. Optimization | Planned | Constant folding, dead-code removal |
 | 6. Code generation | Planned | Target code |
 
@@ -51,6 +51,16 @@ Tabs: **Decorated AST, Evaluation Steps, Symbols & Types, Conversions, Attribute
 - **SDT Lab**: type an expression: annotated parse tree, evaluation order, dependency graph, top-down (L-attributed) and bottom-up (postfix, value stack) translation, and the inherited attribute `L.inh` for declarations such as `int a, b, c;`.
 - **SDT Notation**: SDD vs SDT, `{ action }` syntax, synthesized and inherited attributes.
 
+### Intermediate code generation
+Tabs: **Three-Address Code, Quadruples, Triples, Indirect Triples, Basic Blocks, Flow Graph, Generation Steps, Address Tree, Expression Lab, Translation Scheme, Notation.**
+- Runs only when the program has no semantic errors. Temporaries (`t1`, `t2` ...) hold intermediate results, labels (`L1` ...) mark jump targets.
+- Conditions become **jumping code** with short-circuit `&&` / `||` / `!`; `if`, `while`, `do-while`, `for`, `break`, `continue`, arrays, function calls, `cin` / `cout` and implicit conversions are translated.
+- The same code shown as **quadruples**, **triples** (results referred to by number) and **indirect triples** (a pointer list in front of the triples).
+- **Basic blocks** (leaders) and a drawn **control-flow graph** with back edges for loops.
+- **Generation Steps**: for every instruction, the grammar rule and the `gen()` action that produced it.
+- **Address Tree**: the AST with the `addr` attribute of every expression.
+- **Expression Lab**: one expression as postfix, DAG (shared sub-expressions) and TAC from the tree versus the DAG.
+
 ### Grammar Lab (sidebar, under TOOLS)
 Type any context-free grammar and an input sentence; choose a ready-made example from the lectures. It shows:
 - **Cleanup**: left recursion removal and left factoring, step by step.
@@ -63,7 +73,7 @@ Type any context-free grammar and an input sentence; choose a ready-made example
 - **Ambiguity**: every parse tree of the sentence, with the grouping each one implies.
 
 ### Other
-- After **Compile**, a dialog asks which phase you want to look at (lexical, syntax or semantic) and shows a pass / warning / error summary for each.
+- After **Compile**, a dialog asks which phase you want to look at (lexical, syntax, semantic or intermediate code) and shows a pass / warning / error summary for each.
 - Code editor with line numbers, live token colouring, auto-indent and error markers.
 - Dark and light themes.
 - Shortcuts: `Ctrl+Enter` or `F5` to compile.
@@ -123,6 +133,7 @@ Compiler Construction Semester Project/
 │   ├── precedence.py       precedence table and ambiguity demo
 │   ├── semantic.py         Phase 3: type checking, decorated AST, attribute steps
 │   ├── sdt.py              SDD / SDT engine for the SDT Lab
+│   ├── icg.py              Phase 4: three-address code, quads / triples, blocks
 │   ├── grammar_lab.py      FIRST/FOLLOW, LL(1), SLR(1), backtracking, ambiguity
 │   └── pipeline.py         PHASES list and compile_source()
 ├── gui/
@@ -132,6 +143,7 @@ Compiler Construction Semester Project/
 │   ├── lexical_view.py     tokens, symbol table, scopes, patterns, macros, recovery
 │   ├── syntax_view.py      parsing steps, parse tree, AST, derivations, precedence
 │   ├── semantic_view.py    decorated AST, steps, symbols, SDD, SDT Lab
+│   ├── icg_view.py         TAC, quads / triples, blocks, flow graph, Expression Lab
 │   ├── lab_view.py         Grammar Lab
 │   ├── tree_panel.py       tree viewer (diagram / outline)
 │   ├── tree_canvas.py      zoomable tree drawing
@@ -142,7 +154,8 @@ Compiler Construction Semester Project/
     ├── test_parser.py
     ├── test_extras.py      symbol table log, scopes, macros, derivations, precedence
     ├── test_lab.py         Grammar Lab
-    └── test_semantic.py    semantic errors, decorated tree, SDT
+    ├── test_semantic.py    semantic errors, decorated tree, SDT
+    └── test_icg.py         three-address code, quads / triples, blocks
 ```
 
 ## Adding the next phase
@@ -153,7 +166,6 @@ Compiler Construction Semester Project/
 
 ## Roadmap
 
-- Intermediate code generation (three-address code)
 - Optimization
 - Code generation
 - Standalone Windows installer (PyInstaller and Inno Setup), planned once all phases are done
