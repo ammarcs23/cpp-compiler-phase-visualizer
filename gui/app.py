@@ -158,6 +158,11 @@ class App(ctk.CTk):
             bottom, text=f"v{APP_VERSION}", text_color=C("muted"), font=ctk.CTkFont(size=11)
         ).pack(anchor="w")
 
+    def _try_example(self, code: str) -> None:
+        """Put an example program in the editor and compile it (used by the Semantic Errors tab)."""
+        self.editor.set_text(code)
+        self.run_compile()
+
     def _build_main(self) -> None:
         main = ctk.CTkFrame(self, fg_color="transparent")
         main.grid(row=0, column=1, sticky="nsew", padx=16, pady=14)
@@ -198,7 +203,7 @@ class App(ctk.CTk):
         host.grid_rowconfigure(0, weight=1)
         self.lex_view = LexicalView(host, on_highlight=self._highlight, on_goto=self._goto)
         self.syntax_view = SyntaxView(host, on_highlight=self._highlight, on_goto=self._goto)
-        self.sem_view = SemanticView(host, on_highlight=self._highlight, on_goto=self._goto)
+        self.sem_view = SemanticView(host, on_highlight=self._highlight, on_goto=self._goto, on_try=self._try_example)
         self.icg_view = IcgView(host, on_highlight=self._highlight)
         self.opt_view = OptimizeView(host, on_highlight=self._highlight)
         self.cg_view = CodegenView(host, on_highlight=self._highlight)

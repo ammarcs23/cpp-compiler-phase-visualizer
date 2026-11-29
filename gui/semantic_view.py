@@ -3,7 +3,8 @@
 Tabs: the decorated AST, the order attributes were evaluated in, the symbol table with
 types, implicit conversions, the attribute grammar (SDD) behind the checks, a small
 SDT lab (annotated parse tree, dependency graph, top-down and bottom-up translation),
-and a note on the SDT notation.
+a note on the SDT notation, the lecture's "Why Semantics" page (why a parse tree is not enough, the
+questions the compiler must answer) and the list of semantic errors with a live example of each.
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ import customtkinter as ctk
 from compiler.ast_nodes import TreeNode
 from compiler.errors import CompileError
 from compiler.pipeline import CompilationResult
-from compiler.sdt import (DECL_SDD, EXPR_SDD, NOTATION, SCHEME_BOTTOMUP, SCHEME_TOPDOWN, run_decl,
+from compiler.sdt import (DECL_SDD, ERROR_EXAMPLES, EXPR_SDD, LECTURE, NOTATION, QUESTIONS, SCHEME_BOTTOMUP, SCHEME_TOPDOWN, run_decl,
                           run_sdt)
 from compiler.semantic import SDD_ROWS, DNode, SemanticResult, iter_dnodes
 
@@ -581,6 +582,119 @@ class SdtLabPage(ctk.CTkFrame):
         set_text(self.decl_steps, chunks)
 
 
+class WhyPage(ctk.CTkFrame):
+    """The lecture's motivation (why semantic analysis) and the questions the compiler must answer."""
+
+    def __init__(self, master) -> None:
+        super().__init__(master, fg_color="transparent")
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(0, weight=3)
+        self.grid_rowconfigure(2, weight=2)
+        self.box = make_box(self, font_size=12, wrap="word")
+        self.box.grid(row=0, column=0, sticky="nsew")
+        chunks = []
+        for title, body in LECTURE:
+            chunks += [(title + "\n", "head"), (body.replace("\\n", "\n") + "\n\n", None)]
+        set_text(self.box, chunks)
+        ctk.CTkLabel(self, text="QUESTIONS THE COMPILER MUST ANSWER  (and where this analyzer answers them)",
+                     text_color=C("muted"), font=ctk.CTkFont(size=11, weight="bold")).grid(
+            row=1, column=0, sticky="w", pady=(8, 3))
+        self.table = DataTable(
+            self, columns=(("q", "Question", 230, "w"), ("how", "How this analyzer answers it", 270, "w"),
+                           ("live", "In your program", 190, "w")), stretch="live", rows=6, on_select=self._picked)
+        self.table.grid(row=2, column=0, sticky="nsew")
+        self.detail = ctk.CTkLabel(self, text="Select a question to read it in full.", anchor="w", justify="left",
+                                   text_color=C("muted"), font=ctk.CTkFont(size=12), wraplength=620)
+        self.detail.grid(row=3, column=0, sticky="ew", pady=(6, 0))
+        self.rows: dict[str, tuple] = {}
+        self.refresh_theme()
+        self.show(None)
+
+    def _picked(self, iid: str) -> None:
+        q, how, live = self.rows[iid]
+        self.detail.configure(text=f"{q}\n→ {how}\n→ In your program: {live or '—'}", text_color=C("text"))
+
+    def refresh_theme(self) -> None:
+        self.box.tag_config("head", foreground=P("accent"))
+        self.table.set_row_colors({"row": "text", "na": "muted"})
+
+    def show(self, sem: Optional[SemanticResult]) -> None:
+        self.table.clear()
+        live = {}
+        if sem is not None:
+            syms = sem.symbols
+            funcs = [x for x in syms if x.kind == "function"]
+            arrays = [x for x in syms if x.kind == "array"]
+            scalars = [x for x in syms if x.kind in ("variable", "parameter")]
+            msgs = [e.message for e in sem.errors]
+            live = {
+                "declared": f"{len(syms)} names declared, {sum('not declared' in m for m in msgs)} undeclared use(s)",
+                "types": f"{len(syms)} symbols typed (see Symbols & Types)",
+                "arrays": f"{len(arrays)} array(s), {len(scalars)} scalar(s)",
+                "args": ", ".join(f"{f.name}({len(f.params)})" for f in funcs) or "no functions",
+                "returns": ", ".join(f"{f.name} → {f.type}" for f in funcs) or "no functions",
+                "none": "no classes in the subset",
+                "dups": f"{sum(('Redeclaration' in m or 'Redefinition' in m) for m in msgs)} duplicate(s)",
+                "ast": f"{len(sem.steps)} attribute rules evaluated",
+            }
+        self.rows = {}
+        for k, (q, how, key) in enumerate(QUESTIONS):
+            now = live.get(key, "— compile first —" if sem is None else "")
+            self.rows[str(k)] = (q, how, now)
+            self.table.add(str(k), (q, how, now), tag="na" if key == "none" else "row")
+
+
+class ErrorsPage(ctk.CTkFrame):
+    """The semantic errors named in the lecture, each with a program that triggers it and the real message."""
+
+    def __init__(self, master, on_try: Optional[Callable[[str], None]]) -> None:
+        super().__init__(master, fg_color="transparent")
+        self.on_try = on_try
+        self.codes: dict[str, str] = {}
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(2, weight=1)
+        _muted(self, "The semantic errors named in the lecture. The analyzer really runs on each example program, so "
+                     "the message in the last column is what it reports. Select a row and press the button to try "
+                     "the example in the editor.", 580).grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        bar = ctk.CTkFrame(self, fg_color="transparent")
+        bar.grid(row=1, column=0, sticky="ew", pady=(0, 6))
+        self.btn = ctk.CTkButton(bar, text="Load this example and compile", width=230, height=28, command=self._try,
+                                 state="disabled")
+        self.btn.pack(side="left")
+        self.table = DataTable(
+            self, columns=(("err", "Semantic error", 200, "w"), ("code", "Example program", 280, "w"),
+                           ("msg", "Message of the analyzer", 330, "w")), stretch="msg", on_select=self._picked, rows=6)
+        self.table.grid(row=2, column=0, sticky="nsew")
+        self.detail = make_box(self, height=110, font_size=12, wrap="word")
+        self.detail.grid(row=3, column=0, sticky="ew", pady=(6, 0))
+        self.detail.tag_config("head", foreground=P("accent"))
+        self.msgs: dict[str, str] = {}
+        self.names: dict[str, str] = {}
+        self.refresh_theme()
+        from compiler.pipeline import compile_source
+        for k, (name, code) in enumerate(ERROR_EXAMPLES):
+            res = compile_source(code)
+            errs = [e for e in res.errors if e.phase == "semantic"]
+            msg = errs[0].message if errs else "(no error reported)"
+            self.codes[str(k)] = code
+            self.msgs[str(k)] = msg
+            self.names[str(k)] = name
+            self.table.add(str(k), (name, code.replace("\n", "  "), msg), tag="row" if errs else "na")
+
+    def refresh_theme(self) -> None:
+        self.table.set_row_colors({"row": "text", "na": "err"})
+
+    def _picked(self, iid: str) -> None:
+        self.btn.configure(state="normal" if self.on_try else "disabled")
+        set_text(self.detail, [(self.names[iid] + "\n", "head"), (self.codes[iid] + "\n\n", None),
+                               ("The analyzer says:  " + self.msgs[iid], None)])
+
+    def _try(self) -> None:
+        sel = self.table.tree.selection() if hasattr(self.table, "tree") else ()
+        if sel and self.on_try:
+            self.on_try(self.codes[sel[0]])
+
+
 class NotationPage(ctk.CTkFrame):
     def __init__(self, master) -> None:
         super().__init__(master, fg_color="transparent")
@@ -601,10 +715,11 @@ class NotationPage(ctk.CTkFrame):
 # ---------------------------------------------------------------------------- view
 class SemanticView(ctk.CTkFrame):
     TAB_ROWS = (("Decorated AST", "Evaluation Steps", "Symbols & Types", "Conversions"),
-                ("Attribute Grammar", "SDT Lab", "SDT Notation"))
+                ("Attribute Grammar", "SDT Lab", "SDT Notation"),
+                ("Why Semantics", "Semantic Errors"))
 
     def __init__(self, master, on_highlight: Callable[[Sequence[Range]], None],
-                 on_goto: Callable[[CompileError], None]) -> None:
+                 on_goto: Callable[[CompileError], None], on_try: Optional[Callable[[str], None]] = None) -> None:
         super().__init__(master, fg_color="transparent")
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(2, weight=1)
@@ -623,10 +738,12 @@ class SemanticView(ctk.CTkFrame):
         self.grammar = GrammarPage(host)
         self.lab = SdtLabPage(host)
         self.notation = NotationPage(host)
+        self.why = WhyPage(host)
+        self.errors_page = ErrorsPage(host, on_try)
         self.pages = {
             "Decorated AST": self.decorated, "Evaluation Steps": self.steps, "Symbols & Types": self.symbols,
             "Conversions": self.conversions, "Attribute Grammar": self.grammar, "SDT Lab": self.lab,
-            "SDT Notation": self.notation,
+            "SDT Notation": self.notation, "Why Semantics": self.why, "Semantic Errors": self.errors_page,
         }
         for page in self.pages.values():
             page.grid(row=0, column=0, sticky="nsew")
@@ -653,6 +770,7 @@ class SemanticView(ctk.CTkFrame):
         self.symbols.clear()
         self.conversions.clear()
         self.grammar.show_counts(None)
+        self.why.show(None)
 
     def show_empty(self) -> None:
         self._clear_pages("Press Compile to analyze the program.")
@@ -673,6 +791,7 @@ class SemanticView(ctk.CTkFrame):
         self.symbols.show(sem.symbols)
         self.conversions.show(sem.conversions)
         self.grammar.show_counts(sem)
+        self.why.show(sem)
         e, w = len(sem.errors), len(sem.warnings)
         if e:
             self.banner.set("err", f"{e} semantic error{'s' if e != 1 else ''} found"

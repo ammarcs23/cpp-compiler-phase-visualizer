@@ -139,3 +139,17 @@ class SdtTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LectureMaterialTests(unittest.TestCase):
+    def test_every_lecture_error_is_really_reported(self):
+        from compiler.sdt import ERROR_EXAMPLES
+        for name, code in ERROR_EXAMPLES:
+            res = compile_source(code)
+            self.assertTrue([e for e in res.errors if e.phase == "semantic"], name)
+
+    def test_lecture_texts_exist(self):
+        from compiler.sdt import LECTURE, NOTATION, QUESTIONS
+        self.assertGreaterEqual(len(LECTURE), 5)
+        self.assertGreaterEqual(len(QUESTIONS), 8)
+        self.assertIn("never takes a value from its parent", NOTATION)

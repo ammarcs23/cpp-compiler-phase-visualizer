@@ -71,10 +71,25 @@ Syntax of an SDT
     because it runs when the parser reduces by that production.
 
 Attributes
+  An attribute can stand for any reasonable property of a program: a character string, a number, a type,
+  a memory location ... Each attribute has a domain of values (integer, float, character, string, expression).
   Synthesized  A.s is computed from the attributes of A's CHILDREN.   Information flows UP.
                Example: E.val = E1.val + T.val.
+               Take  S → A B C :  if S takes its value from A, B and C, S.val is synthesized.
+               A synthesized attribute never takes a value from its parent or from a sibling.
   Inherited    B.i is computed from A (the parent) or from B's LEFT siblings.   Flows DOWN or ACROSS.
                Example: L.inh = T.type in  D → T L.
+               In the lecture's  S → A B C  the slide lets A read S, B and C, and B read S, A and C. That is the
+               general inherited attribute; the L-attributed form below keeps only the parent and LEFT siblings,
+               so one left-to-right pass is enough.
+
+Translation scheme (from the lecture)
+  A syntax-directed translation scheme is a context-free grammar whose productions carry semantic actions.
+  It fixes the ORDER in which the semantic rules run: the braces sit at the exact place in the right-hand
+  side where the action must be executed.
+  Parsed top-down and left to right, an action runs when the parser reaches its position; parsed bottom-up,
+  the actions of a production run when the parser REDUCES by it.
+  Implementation: add code to the parser that computes and propagates the attribute values.
 
 Two classes you can evaluate in one pass
   S-attributed  only synthesized attributes. Evaluated bottom-up, in the same pass as LR parsing.
@@ -469,3 +484,399 @@ def run_decl(text: str) -> DeclResult:
                               "addtype(id.entry, L.inh)", f"addtype({idn.attrs['name']}, {ty})"))
         table.append((idn.attrs["name"], ty))
     return DeclResult(True, "", root, steps, table)
+
+
+# ====================================================================== the examples of the lecture slides
+@dataclass
+class ExampleResult:
+    ok: bool
+    error: str = ""
+    tree: Optional[DNode] = None
+    steps: list[EvalStep] = field(default_factory=list)
+    summary: str = ""
+    note: str = ""
+
+
+SLIDE_EXAMPLES: dict[str, dict] = {
+    "calc": {
+        "title": "Desk calculator  (Example SDD)",
+        "default": "2 * (3 + 4) + 5",
+        "hint": "numbers, + * and ( )",
+        "sdd": [("L → E $", "L.val = E.val"), ("E → E1 + T", "E.val = E1.val + T.val"), ("E → T", "E.val = T.val"),
+                ("T → T1 * F", "T.val = T1.val × F.val"), ("T → F", "T.val = F.val"), ("F → ( E )", "F.val = E.val"),
+                ("F → digit", "F.val = digit.lexval")],
+    },
+    "ambig": {
+        "title": "SDT with  I → I digit  (E → E + E | E * E)",
+        "default": "23*5+4",
+        "hint": "digits, + * and ( ).  The slide uses 23*5+4 = 119",
+        "sdd": [("S → E $", "{ print(E.VAL) }"), ("E → E1 + E2", "{ E.VAL := E1.VAL + E2.VAL }"),
+                ("E → E1 * E2", "{ E.VAL := E1.VAL * E2.VAL }"), ("E → ( E1 )", "{ E.VAL := E1.VAL }"),
+                ("E → I", "{ E.VAL := I.VAL }"), ("I → I1 digit", "{ I.VAL := 10 * I1.VAL + LEXVAL }"),
+                ("I → digit", "{ I.VAL := LEXVAL }")],
+    },
+    "postfix": {
+        "title": "Infix to postfix  (SDD)",
+        "default": "1-2+3",
+        "hint": "single digits with + and -.  The slide uses 12-3+",
+        "sdd": [("E → E1 + T", "E.x = E1.x || T.x || '+'"), ("E → E1 - T", "E.x = E1.x || T.x || '-'"),
+                ("E → T", "E.x = T.x"), ("T → 0 | 1 | ... | 9", "T.x = '0' | '1' | ... | '9'")],
+    },
+    "hash": {
+        "title": "Grammar with # and &  (Example)",
+        "default": "5#3&4",
+        "hint": "numbers joined with # and &.  The slide uses 5#3&4",
+        "sdd": [("S → S1 # A", "S.val = S1.val * A.val"), ("S → A", "S.val = A.val"),
+                ("A → A1 & B", "A.val = A1.val + B.val"), ("A → B", "A.val = B.val"), ("B → id", "B.val = id.lexval")],
+    },
+}
+
+
+class _Ex:
+    """Helper: build nodes and record every attribute evaluation."""
+
+    def __init__(self) -> None:
+        self.steps: list[EvalStep] = []
+
+    def leaf(self, label: str, **attrs: str) -> DNode:
+        d = DNode(label, "terminal")
+        d.attrs = dict(attrs)
+        return d
+
+    def node(self, prod: str, kids: list[DNode], attrs: dict, rule: str, eq: str, kind: str = "synthesized") -> DNode:
+        head = prod.split(" → ")[0]
+        n = DNode(head, "nonterminal", kids)
+        n.attrs = {k: str(v) for k, v in attrs.items()}
+        n.value = next(iter(attrs.values()), None)
+        self.steps.append(EvalStep(len(self.steps) + 1, kind, head, prod, rule, eq))
+        return n
+
+
+def _tokens(text: str, pattern: str, hint: str) -> list[str]:
+    toks, pos, text = [], 0, text.strip()
+    rx = re.compile(pattern)
+    while pos < len(text):
+        m = rx.match(text, pos)
+        if not m:
+            raise SdtError(f"Unexpected '{text[pos:].lstrip()[0]}'. {hint}")
+        toks.append(m.group(1))
+        pos = m.end()
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+    if not toks:
+        raise SdtError("Type an input first")
+    return toks
+
+
+def _ex_calc(text: str) -> ExampleResult:
+    toks = _tokens(text, r"\s*(\d+|[()+*])", "Use numbers, + * and ( ).")
+    ex, i = _Ex(), [0]
+    peek = lambda: toks[i[0]] if i[0] < len(toks) else None  # noqa: E731
+
+    def take() -> str:
+        i[0] += 1
+        return toks[i[0] - 1]
+
+    def F() -> DNode:
+        t = peek()
+        if t == "(":
+            lp = ex.leaf(take())
+            e = E()
+            if peek() != ")":
+                raise SdtError("A ')' is missing")
+            rp = ex.leaf(take())
+            v = e.attrs["val"]
+            return ex.node("F → ( E )", [lp, e, rp], {"val": v}, "F.val = E.val", f"F.val = E.val = {v}")
+        if t is not None and t.isdigit():
+            d = ex.leaf("digit", lexval=take())
+            return ex.node("F → digit", [d], {"val": d.attrs["lexval"]}, "F.val = digit.lexval",
+                           f"F.val = digit.lexval = {d.attrs['lexval']}")
+        raise SdtError("A number or '(' was expected" + (f", found '{t}'" if t else " but the input ended"))
+
+    def T() -> DNode:
+        f = F()
+        node = ex.node("T → F", [f], {"val": f.attrs["val"]}, "T.val = F.val", f"T.val = F.val = {f.attrs['val']}")
+        while peek() == "*":
+            star = ex.leaf(take())
+            f = F()
+            v = int(node.attrs["val"]) * int(f.attrs["val"])
+            node = ex.node("T → T1 * F", [node, star, f], {"val": v}, "T.val = T1.val × F.val",
+                           f"T.val = {node.attrs['val']} × {f.attrs['val']} = {v}")
+        return node
+
+    def E() -> DNode:
+        t = T()
+        node = ex.node("E → T", [t], {"val": t.attrs["val"]}, "E.val = T.val", f"E.val = T.val = {t.attrs['val']}")
+        while peek() == "+":
+            plus = ex.leaf(take())
+            t = T()
+            v = int(node.attrs["val"]) + int(t.attrs["val"])
+            node = ex.node("E → E1 + T", [node, plus, t], {"val": v}, "E.val = E1.val + T.val",
+                           f"E.val = {node.attrs['val']} + {t.attrs['val']} = {v}")
+        return node
+
+    e = E()
+    if peek() is not None:
+        raise SdtError(f"Unexpected '{peek()}' after a complete expression")
+    root = ex.node("L → E $", [e, ex.leaf("$")], {"val": e.attrs["val"]}, "L.val = E.val", f"L.val = E.val = {e.attrs['val']}")
+    return ExampleResult(True, "", root, ex.steps, f"L.val = {root.attrs['val']}")
+
+
+def _ex_ambig(text: str) -> ExampleResult:
+    toks = _tokens(text, r"\s*(\d|[()+*])", "Use digits, + * and ( ).")
+    ex, i = _Ex(), [0]
+    peek = lambda: toks[i[0]] if i[0] < len(toks) else None  # noqa: E731
+
+    def take() -> str:
+        i[0] += 1
+        return toks[i[0] - 1]
+
+    def number() -> DNode:
+        d = ex.leaf("digit", LEXVAL=take())
+        node = ex.node("I → digit", [d], {"I.VAL": d.attrs["LEXVAL"]}, "I.VAL := LEXVAL", f"I.VAL = LEXVAL = {d.attrs['LEXVAL']}")
+        while peek() is not None and peek().isdigit():  # type: ignore[union-attr]
+            d = ex.leaf("digit", LEXVAL=take())
+            v = 10 * int(node.attrs["I.VAL"]) + int(d.attrs["LEXVAL"])
+            node = ex.node("I → I1 digit", [node, d], {"I.VAL": v}, "I.VAL := 10 * I1.VAL + LEXVAL",
+                           f"I.VAL = 10 * {node.attrs['I.VAL']} + {d.attrs['LEXVAL']} = {v}")
+        return node
+
+    def primary() -> DNode:
+        t = peek()
+        if t == "(":
+            lp = ex.leaf(take())
+            e = expr(1)
+            if peek() != ")":
+                raise SdtError("A ')' is missing")
+            rp = ex.leaf(take())
+            return ex.node("E → ( E1 )", [lp, e, rp], {"E.VAL": e.attrs["E.VAL"]}, "E.VAL := E1.VAL",
+                           f"E.VAL = E1.VAL = {e.attrs['E.VAL']}")
+        if t is not None and t.isdigit():
+            n = number()
+            return ex.node("E → I", [n], {"E.VAL": n.attrs["I.VAL"]}, "E.VAL := I.VAL", f"E.VAL = I.VAL = {n.attrs['I.VAL']}")
+        raise SdtError("A digit or '(' was expected" + (f", found '{t}'" if t else " but the input ended"))
+
+    def expr(minp: int) -> DNode:
+        left = primary()
+        while peek() in ("+", "*") and {"+": 1, "*": 2}[peek()] >= minp:  # type: ignore[index]
+            op = take()
+            p = {"+": 1, "*": 2}[op]
+            right = expr(p + 1)
+            a, b = int(left.attrs["E.VAL"]), int(right.attrs["E.VAL"])
+            v = a + b if op == "+" else a * b
+            left = ex.node(f"E → E1 {op} E2", [left, ex.leaf(op), right], {"E.VAL": v},
+                           f"E.VAL := E1.VAL {op} E2.VAL", f"E.VAL = {a} {op} {b} = {v}")
+        return left
+
+    e = expr(1)
+    if peek() is not None:
+        raise SdtError(f"Unexpected '{peek()}' after a complete expression")
+    root = ex.node("S → E $", [e, ex.leaf("$")], {"S.VAL": e.attrs["E.VAL"]}, "{ print(E.VAL) }",
+                   f"print({e.attrs['E.VAL']})   → the translation prints {e.attrs['E.VAL']}")
+    return ExampleResult(True, "", root, ex.steps, f"prints {e.attrs['E.VAL']}",
+                         "The grammar E → E + E | E * E is ambiguous; the parser here gives * a higher precedence than +, "
+                         "so 23*5+4 is (23*5)+4 = 119, the tree of the slide.")
+
+
+def _ex_postfix(text: str) -> ExampleResult:
+    toks = _tokens(text, r"\s*(\d|[+\-])", "Use single digits with + and -.")
+    ex = _Ex()
+
+    def term(t: str) -> DNode:
+        if not t.isdigit():
+            raise SdtError(f"A digit was expected, found '{t}'")
+        d = ex.leaf(t)
+        return ex.node(f"T → {t}", [d], {"x": t}, f"T.x = '{t}'", f"T.x = '{t}'")
+
+    t0 = term(toks[0])
+    node = ex.node("E → T", [t0], {"x": t0.attrs["x"]}, "E.x = T.x", f"E.x = T.x = {t0.attrs['x']}")
+    k = 1
+    while k < len(toks):
+        op = toks[k]
+        if op not in "+-" or k + 1 >= len(toks):
+            raise SdtError("An operator + or - followed by a digit was expected")
+        t = term(toks[k + 1])
+        x = node.attrs["x"] + t.attrs["x"] + op
+        node = ex.node(f"E → E1 {op} T", [node, ex.leaf(op), t], {"x": x}, f"E.x = E1.x || T.x || '{op}'",
+                       f"E.x = {node.attrs['x']} || {t.attrs['x']} || '{op}' = {x}")
+        k += 2
+    return ExampleResult(True, "", node, ex.steps, f"postfix = {node.attrs['x']}")
+
+
+def _ex_hash(text: str) -> ExampleResult:
+    toks = _tokens(text, r"\s*(\d+|[#&])", "Use numbers joined with # and &.")
+    ex, i = _Ex(), [0]
+    peek = lambda: toks[i[0]] if i[0] < len(toks) else None  # noqa: E731
+
+    def take() -> str:
+        i[0] += 1
+        return toks[i[0] - 1]
+
+    def B() -> DNode:
+        t = peek()
+        if t is None or not t.isdigit():
+            raise SdtError("A number was expected" + (f", found '{t}'" if t else " but the input ended"))
+        d = ex.leaf("id", lexval=take())
+        return ex.node("B → id", [d], {"val": d.attrs["lexval"]}, "B.val = id.lexval", f"B.val = id.lexval = {d.attrs['lexval']}")
+
+    def A() -> DNode:
+        b = B()
+        node = ex.node("A → B", [b], {"val": b.attrs["val"]}, "A.val = B.val", f"A.val = B.val = {b.attrs['val']}")
+        while peek() == "&":
+            amp = ex.leaf(take())
+            b = B()
+            v = int(node.attrs["val"]) + int(b.attrs["val"])
+            node = ex.node("A → A1 & B", [node, amp, b], {"val": v}, "A.val = A1.val + B.val",
+                           f"A.val = {node.attrs['val']} + {b.attrs['val']} = {v}")
+        return node
+
+    a = A()
+    node = ex.node("S → A", [a], {"val": a.attrs["val"]}, "S.val = A.val", f"S.val = A.val = {a.attrs['val']}")
+    while peek() == "#":
+        h = ex.leaf(take())
+        a = A()
+        v = int(node.attrs["val"]) * int(a.attrs["val"])
+        node = ex.node("S → S1 # A", [node, h, a], {"val": v}, "S.val = S1.val * A.val",
+                       f"S.val = {node.attrs['val']} * {a.attrs['val']} = {v}")
+    if peek() is not None:
+        raise SdtError(f"Unexpected '{peek()}'")
+    return ExampleResult(True, "", node, ex.steps, f"S.val = {node.attrs['val']}",
+                         "With these rules A is lower in the grammar than S, so  3 & 4  is grouped first (3 + 4 = 7) and then "
+                         "5 # 7 = 35. The handwritten answer on the slide (19 = 5 × 3 + 4) would need # to bind tighter "
+                         "than &, which these productions do not say.")
+
+
+_EXAMPLE_RUNNERS = {"calc": _ex_calc, "ambig": _ex_ambig, "postfix": _ex_postfix, "hash": _ex_hash}
+
+
+def run_example(key: str, text: str) -> ExampleResult:
+    try:
+        return _EXAMPLE_RUNNERS[key](text)
+    except SdtError as exc:
+        return ExampleResult(False, str(exc))
+    except RecursionError:
+        return ExampleResult(False, "The input is too deeply nested")
+
+
+# ====================================================================== concepts from the lecture
+CONCEPTS: list[tuple[str, str]] = [
+    ("What is semantics?",
+     "Semantics gives meaning to the constructs of a language: its tokens and its syntax structure. It helps to interpret "
+     "symbols, their types and their relations with each other. Semantic analysis judges whether the syntax structure that "
+     "was built from the source program means anything at all.\n"
+     "    CFG + semantic rules  =  Syntax-Directed Definition (SDD)"),
+    ("Why the parse tree is not enough",
+     "The plain parse tree of the syntax phase says nothing about how to evaluate it. A production such as  E → E + T  "
+     "only describes the shape of the code; it has no semantic rule, so it cannot make sense of the production. Semantic "
+     "rules are added to the productions:  E → E + T { E.value = E.value + T.value }."),
+    ("The need for semantic analysis",
+     "Not every property of a program can be written in a context-free grammar. 'A variable must be declared before it is "
+     "used' is not a context-free property, and parsing context-sensitive grammars is expensive. So compilers combine two "
+     "kinds of checking: context-free parsing checks the 'code shape', and additional rules check the context-sensitive "
+     "parts (declarations, types, scopes, arguments). That second part is the semantic analyzer."),
+    ("Two notations for semantic rules",
+     "1. Syntax-directed definition (SDD): every grammar symbol has attributes, split into synthesized and inherited ones; "
+     "each production has rules that compute them.\n"
+     "2. Syntax-directed translation (SDT): the actions are written inside the production body, in braces, and run when "
+     "the parser reaches that position (top-down, left to right; for a bottom-up parser, at each reduction).\n"
+     "The semantic analysis of this tool is an SDD evaluated over the AST (see the Attribute Grammar tab) and the SDT Lab "
+     "shows both notations running."),
+    ("Attributes",
+     "Synthesized: the value comes from the children (S → A B C: S takes values from A, B, C). Information flows up; never "
+     "from the parent or from siblings.  Example: E.val = E1.val + T.val.\n"
+     "Inherited: the value comes from the parent and / or the siblings (A can use S, B and C; B can use S, A and C ...). "
+     "Information flows down or across.  Example: the type of  int a, b, c  flows from T to every name (L.inh = T.type).\n"
+     "A parse tree that shows the attribute values at every node is an annotated parse tree."),
+    ("Scheme of an SDT",
+     "A syntax-directed translation scheme is a context-free grammar whose productions contain semantic actions. The "
+     "position of an action, in braces inside the right-hand side, is the moment it executes. It decides the order in which "
+     "the semantic rules are evaluated."),
+    ("Compilation in a nutshell",
+     "Source code (characters) → lexical analysis → tokens → parsing → abstract syntax tree (AST) → semantic analysis → "
+     "decorated AST (every node knows its type, and whether it is an lvalue) → intermediate code → optimization → code "
+     "generation. The box on the right shows exactly this for  if (b == 0) a = b;  computed by this tool."),
+]
+
+# (question from the slide, where this tool answers it)
+QUESTIONS: list[tuple[str, str]] = [
+    ("Has a variable been declared?", "Errors: \"'x' is not declared in this scope\". Symbols & Types: every declaration."),
+    ("What is the type and size of a variable?", "Symbols & Types tab (type column); Lexical phase > Scopes (size and address)."),
+    ("Is the variable a scalar or an array?", "Symbols & Types tab (kind: variable / array / parameter)."),
+    ("If x is a function, how many arguments does it take?", "Symbols & Types tab (parameters). Checked at every call: "
+                                                             "\"Function 'f' takes 1 argument(s) but 2 were given\"."),
+    ("What kind of value, if any, does a function return?", "Symbols & Types tab (return type). Checked at every return "
+                                                            "statement, including void functions."),
+    ("Track the inheritance relationship", "Not applicable: classes are outside the C++ subset of this project."),
+    ("Are classes and methods multiply defined?", "Functions and variables: \"Redeclaration / Redefinition of ...\". "
+                                                  "(classes are outside the subset)"),
+]
+
+# (semantic error from the slide, an example program, key words of the expected message)
+ERROR_CASES: list[tuple[str, str, str]] = [
+    ("Type mismatch", 'int main() { int x = 5; string s = "a"; x = s; return 0; }', "Cannot convert"),
+    ("Undeclared variable", 'int main() { y = 5; return 0; }', "not declared"),
+    ("Reserved identifier misuse", 'int main() { int cout = 5; return 0; }', "reserved"),
+    ("Multiple declaration of a variable in a scope", 'int main() { int x = 1; int x = 2; return 0; }', "Redeclaration"),
+    ("Accessing an out-of-scope variable", 'int main() { { int y = 1; } y = 2; return 0; }', "not declared"),
+    ("Actual and formal parameter mismatch", 'int f(int a) { return a; }\nint main() { f(1, 2); return 0; }', "takes"),
+    ("Wrong argument type", 'int f(int a) { return a; }\nint main() { string s = "q"; f(s); return 0; }', "expects"),
+    ("Calling something that is not a function", 'int main() { int x = 1; x(3); return 0; }', "not a function"),
+    ("Indexing something that is not an array", 'int main() { int x = 1; x[0] = 2; return 0; }', "not an array"),
+    ("Wrong return value", 'void f() { return 1; }\nint main() { return 0; }', "void function"),
+]
+
+
+# ====================================================================== lecture: why semantic analysis
+LECTURE: list[tuple[str, str]] = [
+    ("Why a parse tree is not enough",
+     "The parse tree built by the syntax analyzer says how the tokens are grouped, nothing more. It carries no "
+     "information about how to evaluate it. A production such as  E → E + T  of the context-free grammar has no "
+     "semantic rule attached, so it cannot make any sense of the production: the grammar describes the SHAPE of the "
+     "language, not what the shape means."),
+    ("What semantics is",
+     "Semantics gives meaning to the constructs of the language (the tokens and the syntax structure). It helps "
+     "interpret symbols, their types and their relations with each other. Semantic analysis judges whether the "
+     "syntax structure of the source program means anything at all.\n"
+     "    context-free grammar  +  semantic rules  =  syntax-directed definition (SDD)"),
+    ("Why it is needed",
+     "Not every property of a program can be written with a context-free grammar. 'A variable must be declared "
+     "before it is used' is not a context-free property. Parsing a context-sensitive grammar is expensive, so a "
+     "real compiler combines the two: context-free parsing checks the 'shape' of the code, and additional rules "
+     "check the context-sensitive parts (declarations, types, scopes, argument lists)."),
+    ("Two notations for the rules",
+     "1. Syntax-directed definition (SDD): a generalisation of a context-free grammar in which every grammar symbol "
+     "has attributes, split into synthesized and inherited ones.\n"
+     "2. Syntax-directed translation (SDT): the semantic actions are written inside the productions; syntax trees are "
+     "parsed top-down and left to right, and whenever a reduction happens the corresponding action is applied. "
+     "Semantic analysis uses syntax-directed translation to do the tasks below."),
+    ("Where this phase sits",
+     "source code → lexical analysis (token stream) → parsing (parse tree / AST) → SEMANTIC ANALYSIS (decorated AST: "
+     "every node gets a type, lvalue-ness and so on) → intermediate code generation → optimization → code generation.\n"
+     "Example from the lecture:  if (b == 0) a = b;   the AST becomes a decorated AST in which b and 0 are int, "
+     "b == 0 is boolean, and a (an lvalue, int) receives the int b. The Decorated AST tab shows exactly this for "
+     "your code."),
+]
+
+# (question from the lecture, how this analyzer answers it, key used for the live column)
+QUESTIONS: list[tuple[str, str, str]] = [
+    ("Has a variable been declared?", "Scoped symbol table lookup; otherwise \"'x' is not declared in this scope\"", "declared"),
+    ("What is the type and size of a variable?", "Symbols & Types tab: type, scope, address (offset) and size", "types"),
+    ("Is the variable a scalar or an array?", "kind = variable or array; array length; indexing a non-array is an error", "arrays"),
+    ("If x is a function, how many arguments does it take?", "Parameter list in the symbol table; a call with the wrong number is an error", "args"),
+    ("What kind of value, if any, does a function return?", "Return type of the function; 'return' is checked against it (void / value)", "returns"),
+    ("Track the inheritance relationship", "Not applicable: the C++ subset has no classes, so there is no inheritance to track", "none"),
+    ("Ensure that classes and methods are not multiply defined",
+     "Applied to variables and functions: redeclaration and redefinition are reported", "dups"),
+    ("Understand the structure of the computation to translate it", "The decorated AST is what the next phase (three-address code) reads", "ast"),
+]
+
+# (lecture error, example program, the part of the message that proves the analyzer found it)
+ERROR_EXAMPLES: list[tuple[str, str]] = [
+    ("Type mismatch", 'int main() { int a = 10; string b = "hi"; double c = a + b; return 0; }'),
+    ("Undeclared variable", "int main() { x = 5; return 0; }"),
+    ("Reserved identifier misuse", "int main() { int cout = 1; return 0; }"),
+    ("Multiple declaration in a scope", "int main() { int a = 1; int a = 2; return 0; }"),
+    ("Accessing an out-of-scope variable", "int main() { if (1) { int t = 1; } t = 2; return 0; }"),
+    ("Actual / formal parameter mismatch (count)", "int f(int a) { return a; }\nint main() { f(1, 2); return 0; }"),
+    ("Actual / formal parameter mismatch (type)", 'int f(int a) { return a; }\nint main() { f("text"); return 0; }'),
+]
