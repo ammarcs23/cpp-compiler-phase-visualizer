@@ -3,6 +3,10 @@
 A desktop app that shows what every phase of a compiler does to your C++ code, step by step.
 Write (or paste) a C++ program, press **Compile**, and inspect each phase.
 
+**Developed by** Ammar Jahangir  
+**Supervised by** Dr. Shafina Bibi  
+**University of Kotli, AJ&K**
+
 Built with Python and CustomTkinter. The compiler itself (`compiler/`) contains no GUI code,
 so each phase can be tested and extended on its own.
 
@@ -15,7 +19,7 @@ so each phase can be tested and extended on its own.
 | 3. Semantic analysis | Done | Decorated AST, attribute evaluation, types, conversions, SDD / SDT lab |
 | 4. Intermediate code | Done | Three-address code, quadruples / triples, basic blocks, flow graph |
 | 5. Optimization | Done | Constant folding / propagation, CSE, loop-invariant code, dead code, jump optimization |
-| 6. Code generation | Planned | Target code |
+| 6. Code generation | Done | Assembly for a register machine: register allocation, stack frames, peephole, and a simulator that runs it |
 
 ### Lexical analysis
 Tabs: **Tokens, Symbol Table, Operations, Scopes, Patterns, Preprocessor, Recovery, Token Stream.**
@@ -71,6 +75,19 @@ Tabs: **Before / After, Optimized Code, Pass Log, Passes, Data Flow, Flow Graph,
 - **Flow Graph**: the control-flow graph before or after optimization.
 - Safe by design: globals, reference parameters and the results of `&&` / `||` are never touched, and divisions are never moved out of a loop. The tests run the three-address code before and after optimization in a small interpreter and compare the output.
 
+### Code generation
+Tabs: **Assembly, Allocation Trace, Stack Frames, Peephole, Execution, Registers, Machine, Techniques.** The bar above lets you choose the number of registers (3 to 8), whether to start from the optimized or the original three-address code, and whether the peephole optimizer runs.
+- Target: a small register machine (MiniASM) with R0-R7, SP, FP, a downward-growing stack and about 50 instructions. It is not x86: a simple machine shows the ideas clearly, and the generated code can really be **run**.
+- **Assembly**: the whole program (data section, `_start`, every function); select a line to find the C++ statement; copy it with one click.
+- **Allocation Trace**: for every three-address instruction the code it became, the reasoning of `getReg` (free register, reuse of a dead value, spill of the value used farthest away), the register descriptor and the address descriptor (`*` = only in the register).
+- **Stack Frames**: arguments, return address, saved FP, locals, arrays and spilled temporaries, as a table and a diagram.
+- **Peephole**: every rewrite (self-move, store then load, `x + 0`, jump to the next line, branch over a jump, jump to a jump, unreachable code) and the list of rules.
+- **Execution**: runs the machine code with your input values, step by step with registers and stack, and checks that the output equals the output of the three-address code.
+- **Registers**: the same program with 3 to 8 registers: more registers, fewer spills, loads and stores.
+- Reference parameters (`int &x`) and array parameters are passed as addresses (`LEA`) and used with `LD` / `ST` through a pointer.
+- The tests compile many programs (recursion, references, arrays, floats, globals, spilling) with 3, 4, 6 and 8 registers, with and without the optimizer and peephole, run them on the simulator and compare the output with the three-address code.
+- Not covered: a real x86/ARM emitter, graph-colouring allocation across blocks, instruction scheduling, string concatenation.
+
 ### Grammar Lab (sidebar, under TOOLS)
 Type any context-free grammar and an input sentence; choose a ready-made example from the lectures. It shows:
 - **Cleanup**: left recursion removal and left factoring, step by step.
@@ -83,7 +100,7 @@ Type any context-free grammar and an input sentence; choose a ready-made example
 - **Ambiguity**: every parse tree of the sentence, with the grouping each one implies.
 
 ### Other
-- After **Compile**, a dialog asks which phase you want to look at (lexical, syntax, semantic, intermediate code or optimization) and shows a pass / warning / error summary for each.
+- After **Compile**, a dialog asks which phase you want to look at (lexical, syntax, semantic, intermediate code, optimization or code generation) and shows a pass / warning / error summary for each.
 - Code editor with line numbers, live token colouring, auto-indent and error markers.
 - Dark and light themes.
 - Shortcuts: `Ctrl+Enter` or `F5` to compile.
@@ -145,6 +162,9 @@ Compiler Construction Semester Project/
 │   ├── sdt.py              SDD / SDT engine for the SDT Lab
 │   ├── icg.py              Phase 4: three-address code, quads / triples, blocks
 │   ├── optimizer.py        Phase 5: optimization passes, liveness, change log
+│   ├── codegen.py          Phase 6: instruction selection, register allocation, frames, peephole
+│   ├── machine.py          Phase 6: the target machine, assembler and simulator
+│   ├── tacvm.py            interpreter for three-address code (checks)
 │   ├── grammar_lab.py      FIRST/FOLLOW, LL(1), SLR(1), backtracking, ambiguity
 │   └── pipeline.py         PHASES list and compile_source()
 ├── gui/
@@ -156,6 +176,7 @@ Compiler Construction Semester Project/
 │   ├── semantic_view.py    decorated AST, steps, symbols, SDD, SDT Lab
 │   ├── icg_view.py         TAC, quads / triples, blocks, flow graph, Expression Lab
 │   ├── optimize_view.py    before / after, pass log, pass switches, data flow
+│   ├── codegen_view.py     assembly, allocation trace, frames, peephole, execution
 │   ├── lab_view.py         Grammar Lab
 │   ├── tree_panel.py       tree viewer (diagram / outline)
 │   ├── tree_canvas.py      zoomable tree drawing
@@ -169,7 +190,8 @@ Compiler Construction Semester Project/
     ├── test_semantic.py    semantic errors, decorated tree, SDT
     ├── test_icg.py         three-address code, quads / triples, blocks
     ├── test_optimizer.py   optimization passes + same-output checks
-    └── tac_vm.py           tiny interpreter for three-address code (used by the tests)
+    ├── test_codegen.py     machine code run on the simulator == three-address code output
+    └── tac_vm.py           imports the interpreter from compiler/tacvm.py
 ```
 
 ## Adding the next phase
@@ -180,5 +202,5 @@ Compiler Construction Semester Project/
 
 ## Roadmap
 
-- Code generation
+- Real-target back end (x86-64 or ARM) and graph-colouring register allocation
 - Standalone Windows installer (PyInstaller and Inno Setup), planned once all phases are done

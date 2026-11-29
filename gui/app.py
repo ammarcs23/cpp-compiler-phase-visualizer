@@ -140,6 +140,21 @@ class App(ctk.CTk):
         self.theme_switch.select()
         self.theme_switch.pack(anchor="w", pady=(0, 10))
         ctk.CTkLabel(
+            bottom, text="Developed by", text_color=C("muted"), font=ctk.CTkFont(size=10)
+        ).pack(anchor="w")
+        ctk.CTkLabel(
+            bottom, text="Ammar Jahangir", font=ctk.CTkFont(size=13, weight="bold")
+        ).pack(anchor="w", pady=(0, 6))
+        ctk.CTkLabel(
+            bottom, text="Supervised by", text_color=C("muted"), font=ctk.CTkFont(size=10)
+        ).pack(anchor="w")
+        ctk.CTkLabel(
+            bottom, text="Dr. Shafina Bibi", font=ctk.CTkFont(size=13, weight="bold")
+        ).pack(anchor="w")
+        ctk.CTkLabel(
+            bottom, text="University of Kotli, AJ&K", text_color=C("muted"), font=ctk.CTkFont(size=11)
+        ).pack(anchor="w", pady=(0, 8))
+        ctk.CTkLabel(
             bottom, text=f"v{APP_VERSION}", text_color=C("muted"), font=ctk.CTkFont(size=11)
         ).pack(anchor="w")
 
