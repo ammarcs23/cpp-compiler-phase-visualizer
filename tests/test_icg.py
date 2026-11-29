@@ -230,3 +230,25 @@ class ExprLabTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReferenceTests(unittest.TestCase):
+    SRC = ("void swap(int &a, int &b) { int t = a; a = b; b = t; }\n"
+           "int main() { int x = 1, y = 2; swap(x, y); return x; }\n")
+
+    def test_reference_parameters_are_read_and_written_through_the_address(self):
+        icg = compile_source(self.SRC).icg
+        swap = [i.text() for i in icg.instrs if i.func == "swap"]
+        self.assertIn("t = a[0]", swap)
+        self.assertIn("a[0] = t1", swap)
+
+    def test_the_caller_passes_addresses(self):
+        icg = compile_source(self.SRC).icg
+        main = [i.text() for i in icg.instrs if i.func == "main"]
+        self.assertEqual(main.count("param &x"), 1)
+        self.assertIn("param &y", main)
+
+    def test_types_are_recorded_for_the_code_generator(self):
+        icg = compile_source(self.SRC).icg
+        self.assertEqual(icg.types["main:x"], "int")
+        self.assertEqual(icg.types["ret:swap"], "void")

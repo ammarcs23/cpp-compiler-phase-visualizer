@@ -189,6 +189,7 @@ class ICGResult:
     notes: list[str]
     temps: int = 0
     multi_temps: set[str] = field(default_factory=set)
+    types: dict[str, str] = field(default_factory=dict)  # "function:name" -> type, "ret:function" -> return type
 
     @property
     def real(self) -> list[Instr]:
@@ -226,6 +227,9 @@ class _Gen:
         self.by_pos = {(s.line, s.col): s for s in symbols if s.index is not None}
         self.by_index = {f"#{s.index}": s for s in symbols if s.index is not None}
         self.global_set = {s.name for s in symbols if s.level <= 1 and s.kind != "function"}
+        self.fsyms = {s.name: s for s in symbols if s.kind == "function"}
+        self.ref_names: set[str] = set()  # reference parameters of the current function (they hold an address)
+        self.types: dict[str, str] = {}
         self.loops: list[tuple[str, str]] = []  # (continue label, break label)
         self.ret_type = "int"
         self.pos = (0, 0, 1)
@@ -274,7 +278,11 @@ class _Gen:
             self.used_names[sym.name] = n
             name = sym.name if n == 1 else f"{sym.name}_{n}"
         self.sym_names[key] = name
+        self.types[f"{'' if sym.level <= 1 else self.func}:{name}"] = sym.type
         return name
+
+    def is_ref(self, n: DNode) -> bool:
+        return n.ast_type == "Identifier" and self.name_of(n) in self.ref_names
 
     def into(self, dest: str, addr: str) -> None:
         if addr != dest:
@@ -324,6 +332,11 @@ class _Gen:
         if t in ("IntLit", "FloatLit", "StringLit", "CharLit", "BoolLit"):
             return n.label
         if t == "Identifier":
+            if self.is_ref(n):
+                res = dest or self.temp()
+                self.emit("load", self.name_of(n), "0", res, rule="E → id   (reference parameter)",
+                          act="id holds an address:  E.addr = new Temp();  gen( E.addr '=' id.addr '[' 0 ']' )")
+                return res
             return self.name_of(n)
         if t == "BinaryOp":
             return self.binary(n, dest)
@@ -400,6 +413,10 @@ class _Gen:
             cur = self.temp()
             self.emit("load", arr, off, cur)
             return cur, (arr, off)
+        if self.is_ref(n):
+            cur = self.temp()
+            self.emit("load", self.name_of(n), "0", cur)
+            return cur, (self.name_of(n), "0")
         return self.name_of(n), None
 
     def write_place(self, n: DNode, place: Optional[tuple[str, str]], value: str) -> None:
@@ -416,6 +433,11 @@ class _Gen:
                 arr, off = self.element(lhs)
                 v = self.expr(rhs)
                 self.emit("store", arr, off, v)
+                return v
+            if self.is_ref(lhs):
+                v = self.expr(rhs)
+                self.emit("store", self.name_of(lhs), "0", v, rule="S → id = E ;   (reference parameter)",
+                          act="gen( id.addr '[' 0 ']' '=' E.addr )   store through the address")
                 return v
             name = self.name_of(lhs)
             v = self.expr(rhs, dest=name)
@@ -457,7 +479,17 @@ class _Gen:
 
     def call(self, n: DNode, dest: Optional[str], want: bool) -> str:
         callee = n.children[0].label
-        args = [self.expr(a) for a in n.children[1:]]
+        flags = [p[2] for p in self.fsyms[callee].params] if callee in self.fsyms else []
+        args = []
+        for k, a in enumerate(n.children[1:]):
+            if k < len(flags) and flags[k] and a.ast_type == "Identifier":
+                # a reference parameter gets the address of the variable (or its own pointer, passed on)
+                args.append(self.name_of(a) if self.is_ref(a) else "&" + self.name_of(a))
+            elif k < len(flags) and flags[k] and a.ast_type == "Index":
+                arr, off = self.element(a)
+                args.append(f"&{arr}[{off}]")
+            else:
+                args.append(self.expr(a))
         for a in args:
             self.emit("param", a)
         returns = n.type not in ("void", "", "—")
@@ -482,6 +514,10 @@ class _Gen:
                     t = self.temp()
                     self.emit("read", res=t)
                     self.emit("store", arr, off, t)
+                elif self.is_ref(it):
+                    t = self.temp()
+                    self.emit("read", res=t)
+                    self.emit("store", self.name_of(it), "0", t)
                 else:
                     self.emit("read", res=self.name_of(it))
             else:
@@ -686,10 +722,16 @@ class _Gen:
         self.pos = (n.line, n.col, n.length)
         self.node_label = n.label
         self.ret_type = n.attrs.get("returns", "int")
+        self.types[f"ret:{name}"] = self.ret_type
+        fs = self.fsyms.get(name)
+        self.ref_names = set()
         params = []
         for p in n.children:
             if p.ast_type == "Param":
-                params.append(self.name_of(p) if (p.line, p.col) in self.by_pos else p.label.split()[-1])
+                pname = self.name_of(p) if (p.line, p.col) in self.by_pos else p.label.split()[-1]
+                params.append(pname)
+                if fs is not None and len(params) <= len(fs.params) and fs.params[len(params) - 1][2]:
+                    self.ref_names.add(pname)
         self.emit("func", ", ".join(params), "", name)
         for c in n.children:
             if c.ast_type == "Block":
@@ -920,7 +962,7 @@ def generate(decorated: DNode, symbols: list[SemSymbol]) -> ICGResult:
         ind = build_triples(order_src, gen.multi, 100)
         triples.append(FuncTriples(fname, trip, ind, [(k, f"({t.no})") for k, t in enumerate(ind)]))
     return ICGResult(code, funcs, triples, build_blocks(code), _address_tree(decorated, gen.addr),
-                     gen.notes, gen.total_temps, gen.multi)
+                     gen.notes, gen.total_temps, gen.multi, gen.types)
 
 
 def generate_from(sem: SemanticResult) -> Optional[ICGResult]:

@@ -101,6 +101,19 @@ class ResultChooser(ctk.CTkToplevel):
             "Constant folding, common sub-expressions, loop-invariant code, dead code and more.", "View optimization",
         )
 
+        cg = result.codegen
+        if cg is None:
+            cg_summary = ("The code generator failed: " + _clip(result.codegen_error, 60)) if result.codegen_error \
+                else "Not run: fix the errors above first."
+        else:
+            st = cg.stats
+            cg_summary = f"{st['asm']} machine instructions · {st['registers']} registers · {st['spills']} spills"
+        self._card(
+            "codegen", "6  Code Generation", result.status.get("codegen", "skipped"), cg_summary,
+            "Machine code for a register machine: registers, stack frames, peephole, and a simulator to run it.",
+            "View code generation",
+        )
+
         self.bind("<Escape>", lambda _e: self.destroy())
         self._place(master)
         self.after(60, self._grab)
@@ -130,7 +143,7 @@ class ResultChooser(ctk.CTkToplevel):
     def _place(self, master) -> None:
         self.update_idletasks()
         screen_h = self.winfo_screenheight()
-        content = 120 + 5 * 108 + 50  # header + five cards + footer (a card is about 108 px high)
+        content = 120 + 6 * 108 + 50  # header + six cards + footer (a card is about 108 px high)
         w = 640
         h = max(420, min(content, screen_h - 140))
         x = master.winfo_rootx() + (master.winfo_width() - w) // 2

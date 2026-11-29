@@ -110,8 +110,10 @@ class PassTests(unittest.TestCase):
         src = "void inc(int &x) { x = x + 1; }\n" + main("int a = 1; inc(a); inc(a); cout << a;")
         res, o = opt(src, whole=True)
         code = texts(o)
-        self.assertEqual(code.count("param a"), 2)  # a may be changed by inc(), so it is never replaced by 1
+        self.assertEqual(code.count("param &a"), 2)  # the address is passed, so inc() can change a
         self.assertIn("a = 1", code)
+        self.assertEqual(run(res.icg), ["3"])        # a really is changed by the two calls
+        self.assertEqual(run(o.after), ["3"])
 
     def test_pass_switch(self):
         _r, o = opt("int a = 2 + 3; cout << a;", ALL - {"fold"})
@@ -159,6 +161,10 @@ PROGRAMS = {
     "redefine": "int main() { int a = 1; a = a + 1; int b = a * 2; a = 10; cout << b << a << endl; return 0; }",
     "negative": "int main() { int a = -7; int b = a / 2; int c = a % 3; int d = -a * 0 + 1; cout << b << c << d << endl; return 0; }",
     "refparam": "void inc(int &x) { x = x + 1; }\nint main() { int a = 1; inc(a); inc(a); cout << a << endl; return 0; }",
+    "swap": "void swap(int &a, int &b) { int t = a; a = b; b = t; }\n"
+            "int main() { int x = 1, y = 2; swap(x, y); int v[2] = {7, 8}; swap(v[0], v[1]); cout << x << y << v[0] << v[1] << endl; return 0; }",
+    "arrayparam": "int sum(int v[], int n) { int s = 0; for (int i = 0; i < n; i++) s += v[i]; return s; }\n"
+                  "int main() { int a[3] = {1, 2, 3}; cout << sum(a, 3) << endl; return 0; }",
     "ifelse": "int main() { int x = 4; if (x > 3) { if (x < 10) cout << 1; else cout << 2; } else cout << 3; "
               "while (x > 0) { x--; if (x == 2) break; } cout << x << endl; return 0; }",
     "input": "int main() { int a, b, c, n; cin >> a >> b >> c >> n; int x = (a - b) * c + (a - b) * 2; int s = 0; "

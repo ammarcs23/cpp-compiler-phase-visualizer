@@ -234,8 +234,19 @@ def simplify(op: str, a: str, b: str, en: set[str]) -> Optional[tuple]:
 
 
 # ------------------------------------------------------------------- instruction facts
+def operand_vars(x: str) -> list[str]:
+    """Variables read by one operand.  &a[t3] reads t3 (the address of a itself is not a read of a's value)."""
+    if x.startswith("&"):
+        inner = x[1:]
+        if "[" in inner:
+            off = inner[inner.index("[") + 1:-1]
+            return [off] if _is_var(off) else []
+        return []
+    return [x] if _is_var(x) else []
+
+
 def uses_of(ins: Instr) -> list[str]:
-    return [v for f in VALUE_FIELDS.get(ins.op, ()) if _is_var(v := getattr(ins, f))]
+    return [v for f in VALUE_FIELDS.get(ins.op, ()) for v in operand_vars(getattr(ins, f))]
 
 
 def def_of(ins: Instr) -> Optional[str]:
@@ -701,8 +712,9 @@ def _ctx_for(func: str, code: list[Instr], symbols: list[SemSymbol], globals_: s
             args = [p for p in code[max(0, k - n):k] if p.op == "param"]
             flags = ref_of.get(ins.a1, ())
             for j, p in enumerate(args):
-                if j < len(flags) and flags[j] and _is_var(p.a1):
-                    unsafe.add(p.a1)
+                name = p.a1[1:].split("[")[0] if p.a1.startswith("&") else p.a1
+                if (j < len(flags) and flags[j] or p.a1.startswith("&")) and _is_var(name):
+                    unsafe.add(name)
     return _Ctx(func, enabled, unsafe, params, multi)
 
 
@@ -757,7 +769,8 @@ def optimize(icg: ICGResult, symbols: list[SemSymbol], enabled: Optional[set[str
         mine = [i for i in final if i.func == f]
         t0, t1 = build_triples(mine, icg.multi_temps, 0), build_triples(mine, icg.multi_temps, 100)
         triples.append(FuncTriples(f, t0, t1, [(k, f"({t.no})") for k, t in enumerate(t1)]))
-    after = ICGResult(final, funcs, triples, build_blocks(final), icg.tree, [], _count_temps(final), icg.multi_temps)
+    after = ICGResult(final, funcs, triples, build_blocks(final), icg.tree, [], _count_temps(final), icg.multi_temps,
+                      icg.types)
 
     # liveness of the ORIGINAL code, to show the data-flow analysis
     rows: list[LiveRow] = []

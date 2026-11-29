@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
+from .codegen import CodegenResult, generate_code
 from .errors import CompileError
 from .icg import ICGResult, generate_from
 from .optimizer import OptResult, optimize
@@ -30,7 +31,7 @@ PHASES = (
     PhaseInfo("semantic", "Semantic Analysis", True),
     PhaseInfo("icg", "Intermediate Code", True),
     PhaseInfo("optimize", "Optimization", True),
-    PhaseInfo("codegen", "Code Generation", False),
+    PhaseInfo("codegen", "Code Generation", True),
 )
 
 
@@ -44,6 +45,8 @@ class CompilationResult:
     semantic: Optional[SemanticResult] = None  # Phase 3; runs only when the parse succeeded
     icg: Optional[ICGResult] = None  # Phase 4; runs only when there are no semantic errors
     opt: Optional[OptResult] = None  # Phase 5; runs on the three-address code
+    codegen: Optional[CodegenResult] = None  # Phase 6; assembly for the register machine
+    codegen_error: str = ""  # set when the code generator itself failed
 
     @property
     def diagnostics(self) -> list[CompileError]:
@@ -105,4 +108,15 @@ def compile_source(source: str) -> CompilationResult:
         status["optimize"] = "ok"
     else:
         status["optimize"] = "skipped"
-    return CompilationResult(source, lex, parse, status, scopes, semantic, icg, opt)
+    cg = None
+    cg_error = ""
+    if icg is not None:
+        try:
+            cg = generate_code(opt.after if opt is not None else icg)
+            status["codegen"] = "warning" if cg.notes else "ok"
+        except Exception as e:  # never let a generator bug break the other phases
+            cg_error = f"{type(e).__name__}: {e}"
+            status["codegen"] = "error"
+    else:
+        status["codegen"] = "skipped"
+    return CompilationResult(source, lex, parse, status, scopes, semantic, icg, opt, cg, cg_error)
