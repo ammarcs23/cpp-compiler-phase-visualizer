@@ -252,3 +252,32 @@ class ReferenceTests(unittest.TestCase):
         icg = compile_source(self.SRC).icg
         self.assertEqual(icg.types["main:x"], "int")
         self.assertEqual(icg.types["ret:swap"], "void")
+
+
+class LectureLabTests(unittest.TestCase):
+    def test_three_tree_forms_for_id_plus_id_times_id(self):
+        from compiler.icg import run_expr_lab
+        lab = run_expr_lab("a + a * a")
+        self.assertTrue(lab.ok)
+        self.assertEqual(lab.syntax_nodes, 5)
+        self.assertEqual(len(lab.dag), 3)
+        self.assertGreater(lab.parse_nodes, lab.syntax_nodes)
+        self.assertTrue(lab.parse_tree[0] == "E" and any("id (a)" in ln for ln in lab.parse_tree))
+
+    def test_parse_tree_only_for_the_lecture_grammar(self):
+        from compiler.icg import run_expr_lab
+        lab = run_expr_lab("a + b < c")
+        self.assertTrue(lab.ok)
+        self.assertEqual(lab.parse_tree, [])
+        self.assertIn("outside", lab.parse_note)
+
+    def test_the_slide_expressions_work(self):
+        from compiler.icg import run_expr_lab
+        from compiler.icg import LAB_PRESETS
+        for _name, expr in LAB_PRESETS[1:]:
+            self.assertTrue(run_expr_lab(expr).ok, expr)
+
+    def test_indirect_triples_are_numbered_from_100(self):
+        from compiler.icg import run_expr_lab
+        lab = run_expr_lab("(x+y)*(y+z)+(x+y+z)")
+        self.assertEqual(lab.triples.order[0], (0, "(100)"))

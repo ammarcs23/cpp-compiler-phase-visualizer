@@ -214,3 +214,21 @@ class PipelineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LectureExampleTests(unittest.TestCase):
+    def test_every_lecture_example_shows_its_technique_and_keeps_the_output(self):
+        from compiler.optimizer import LECTURE_EXAMPLES
+        for title, tech, code, key, look, inputs in LECTURE_EXAMPLES:
+            res = compile_source(code)
+            self.assertTrue(res.opt is not None, title)
+            self.assertGreater(res.opt.counts.get(key, 0), 0, f"{title}: pass {key} did not fire")
+            self.assertEqual(run(res.icg, list(inputs)), run(res.opt.after, list(inputs)), title)
+
+    def test_a_loop_invariant_assignment_to_a_variable_is_hoisted(self):
+        src = ("int main() { int n, y, z, x = 0; int a[20]; cin >> n >> y >> z;"
+               " for (int j = 0; j < n; j++) { x = y + z; a[j] = 6 * x * j; } cout << x << a[n - 1] << endl; return 0; }")
+        res = compile_source(src)
+        self.assertGreater(res.opt.counts.get("licm", 0), 0)
+        for inputs in ([5, 2, 3], [0, 2, 3], [1, 4, 4]):
+            self.assertEqual(run(res.icg, list(inputs)), run(res.opt.after, list(inputs)))
