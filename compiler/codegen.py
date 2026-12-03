@@ -1149,6 +1149,32 @@ def compare_registers(icg: ICGResult, counts: tuple[int, ...] = (3, 4, 5, 6, 8),
 
 # ---------------------------------------------------------------------------- explanations for the GUI
 CONCEPTS: list[tuple[str, str]] = [
+    ("What code generation is",
+     "Code generation is the final phase of compilation. It receives an intermediate representation (with the "
+     "supplementary information of the symbol table) and produces the target program. Two requirements: the target "
+     "program must preserve the semantics of the source program, and it must be of high quality, i.e. make effective "
+     "use of the resources of the target machine. (Here the semantics requirement is tested: every generated "
+     "program must print what the three-address code prints.)"),
+    ("Input to the code generator",
+     "The front end has scanned, parsed and translated the source into a reasonably detailed intermediate "
+     "representation, checked types, converted types and found the obvious semantic errors. The symbol table gives "
+     "the run-time addresses of the data objects. The IR may be postfix notation, three-address code, stack machine "
+     "code, a syntax tree or a DAG. This code generator reads three-address code (the optimized or the original one) "
+     "plus the types and the symbol information of the semantic phase."),
+    ("Kinds of target program",
+     "Absolute machine language: placed at a fixed location of memory and executed at once.  Relocatable machine "
+     "language: sub-programs are compiled separately and a linker joins the object modules before loading.  Assembly "
+     "language: easy to read and debug; an assembler turns it into machine code. This phase produces ASSEMBLY for the "
+     "register machine; the assembler of machine.py turns it into instructions and the simulator runs them."),
+    ("The four tasks of a code generator",
+     "1. Memory management: map the names of the program to data objects in the run-time system (globals in the data "
+     "section, locals / arrays / spilled temporaries in the stack frame, arguments above FP) - see Stack Frames.\n"
+     "2. Instruction selection: choose the machine instructions that encode each intermediate statement - see "
+     "Assembly and Allocation Trace.\n"
+     "3. Instruction scheduling: order the chosen instructions so the CPU is used well and hardware stalls are "
+     "avoided - NOT done here (the simulated machine has no pipeline).\n"
+     "4. Register allocation: operands must be in registers before ADD, MUL ...; a processor has only a few "
+     "registers, so they must be used efficiently - see Allocation Trace and Registers."),
     ("Target machine",
      "The compiler does not produce x86 here. It produces code for a small register machine (MiniASM) that the "
      "program simulates, so the generated code can really be run and its output compared with the three-address "
@@ -1192,5 +1218,5 @@ CONCEPTS: list[tuple[str, str]] = [
      "branch over a jump, a jump to a jump, and code after an unconditional jump."),
     ("What is not covered",
      "No x86/ARM emitter, no floating-point registers, no register allocation across blocks (graph colouring), "
-     "no instruction scheduling.  Strings are only printed, not concatenated or compared."),
+     "no instruction scheduling (task 3 above).  Strings are only printed, not concatenated or compared."),
 ]

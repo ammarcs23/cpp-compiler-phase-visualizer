@@ -995,6 +995,97 @@ class ExprLab:
     dag_code: list[str] = field(default_factory=list)
     shared: int = 0
     result: Optional[ICGResult] = None
+    parse_tree: list[str] = field(default_factory=list)  # the derivation tree of the lecture's grammar (E, T, F)
+    syntax_tree: list[str] = field(default_factory=list)  # the same expression as a syntax tree
+    dag_text: list[str] = field(default_factory=list)  # the DAG, one node per line
+    parse_nodes: int = 0
+    syntax_nodes: int = 0
+    parse_note: str = ""  # why there is no parse tree (an operator outside the lecture's grammar)
+
+
+# ---- parse tree of the lecture's grammar:  E -> E + T | E - T | T ,  T -> T * F | T / F | T % F | F ,
+#      F -> ( E ) | - F | id | num | id [ E ]
+def _parse_tree(toks: list) -> tuple[Optional[tuple], str]:
+    pos = [0]
+
+    def peek() -> str:
+        return toks[pos[0]].lexeme if pos[0] < len(toks) else ""
+
+    def take() -> str:
+        pos[0] += 1
+        return toks[pos[0] - 1].lexeme
+
+    def E() -> tuple:
+        node = ("E", [T()])
+        while peek() in ("+", "-"):
+            op = take()
+            node = ("E", [node, (op, []), T()])
+        return node
+
+    def T() -> tuple:
+        node = ("T", [F()])
+        while peek() in ("*", "/", "%"):
+            op = take()
+            node = ("T", [node, (op, []), F()])
+        return node
+
+    def F() -> tuple:
+        t = peek()
+        if t == "(":
+            take()
+            inner = E()
+            if peek() != ")":
+                raise ValueError("missing )")
+            take()
+            return ("F", [("(", []), inner, (")", [])])
+        if t == "-":
+            take()
+            return ("F", [("-", []), F()])
+        if not t or not (t[0].isalnum() or t[0] == "_"):
+            raise ValueError(f"unexpected '{t}'")
+        take()
+        leaf = (("id" if (t[0].isalpha() or t[0] == "_") else "num") + f" ({t})", [])
+        if peek() == "[":
+            take()
+            idx = E()
+            if peek() != "]":
+                raise ValueError("missing ]")
+            take()
+            return ("F", [leaf, ("[", []), idx, ("]", [])])
+        return ("F", [leaf])
+
+    try:
+        tree = E()
+        if pos[0] != len(toks):
+            return None, f"'{peek()}' is outside the lecture grammar"
+        return tree, ""
+    except ValueError as e:
+        return None, str(e)
+
+
+def _tree_lines(node: tuple, prefix: str = "", last: bool = True, root: bool = True, out: Optional[list] = None) -> list[str]:
+    out = [] if out is None else out
+    label, kids = node
+    out.append(label if root else prefix + ("└─ " if last else "├─ ") + label)
+    child_prefix = "" if root else prefix + ("   " if last else "│  ")
+    for k, c in enumerate(kids):
+        _tree_lines(c, child_prefix, k == len(kids) - 1, False, out)
+    return out
+
+
+def _count(node: tuple) -> int:
+    return 1 + sum(_count(c) for c in node[1])
+
+
+def _syntax_node(n: DNode) -> tuple:
+    t = n.ast_type
+    if t == "BinaryOp":
+        return (n.label, [_syntax_node(n.children[0]), _syntax_node(n.children[1])])
+    if t == "UnaryOp":
+        return ("uminus" if n.label.endswith("-") else n.label.split()[-1], [_syntax_node(n.children[0])])
+    if t == "Index":
+        return ("[]", [_syntax_node(n.children[0]), _syntax_node(n.children[1])])
+    return (n.label, [])
 
 
 def _postfix(n: DNode) -> list[str]:
@@ -1050,6 +1141,24 @@ def _find_rhs(decorated: DNode) -> Optional[DNode]:
                 if st.ast_type == "Assign" and st.label == "=":
                     return st.children[1]
     return None
+
+
+LAB_PRESETS: tuple[tuple[str, str], ...] = (
+    ("Lecture examples ▾", ""),
+    ("id + id * id  (slide 17)", "a + a * a"),
+    ("b * -c + b * -c  (slide 11)", "b * -c + b * -c"),
+    ("(a+b)*(c-d)+((e/f)*(a+b))  (example 2)", "(a+b)*(c-d)+((e/f)*(a+b))"),
+    ("(a+b*c)-(d/(b*c))  (slide 21)", "(a+b*c)-(d/(b*c))"),
+    ("a + b * c * d  (slide 20)", "b + c * d"),
+    ("Task: (a+b)*c", "(a+b)*c"),
+    ("Task: 2*7+3", "2*7+3"),
+    ("Task: a*(b+c)-d/2", "a*(b+c)-d/2"),
+    ("Task: (a+b*c)/(a-b*c)", "(a+b*c)/(a-b*c)"),
+    ("Task: 4+2*10+3*(5+1)", "4+2*10+3*(5+1)"),
+    ("Write quads: (x+y)*(y+z)+(x+y+z)", "(x+y)*(y+z)+(x+y+z)"),
+    ("Write quads: (a+b)*(a+b+c)", "(a+b)*(a+b+c)"),
+    ("Write quads: a+b*c/e^f+b*a  (^ as *)", "a+b*c/e*f+b*a"),
+)
 
 
 def run_expr_lab(text: str, var_type: str = "int") -> ExprLab:
@@ -1120,8 +1229,19 @@ def run_expr_lab(text: str, var_type: str = "int") -> ExprLab:
     trip = build_triples(code, icg.multi_temps, 0)
     ft = FuncTriples("expression", trip, build_triples(code, icg.multi_temps, 100),
                      [(k, f"({t.no})") for k, t in enumerate(build_triples(code, icg.multi_temps, 100))])
+    ptree, why = _parse_tree(toks)
+    stree = _syntax_node(rhs)
+    names_of = {n.id: (n.op if n.leaf else f"n{n.id}") for n in nodes}
+    dag_text = []
+    for n in nodes:
+        if n.leaf:
+            dag_text.append(f"n{n.id}  {n.op}   (leaf){'   used ' + str(n.uses) + 'x' if n.uses > 1 else ''}")
+        else:
+            kids = ", ".join(names_of[k] for k in (n.left, n.right) if k is not None)
+            dag_text.append(f"n{n.id}  {n.op}  ({kids}){'   SHARED: used ' + str(n.uses) + 'x' if n.uses > 1 else ''}")
     return ExprLab(True, "", text, " ".join(_postfix(rhs)), code, ft, _address_tree(rhs, {}), nodes, dag_code,
-                   shared, icg)
+                   shared, icg, _tree_lines(ptree) if ptree else [], _tree_lines(stree), dag_text,
+                   _count(ptree) if ptree else 0, _count(stree), why)
 
 
 # ====================================================================== teaching text
@@ -1153,6 +1273,37 @@ SCHEME_ROWS: list[tuple[str, str, str]] = [
 ]
 
 NOTATION = """\
+Why intermediate code?  (from the lecture)
+  Intermediate code is the interface between the front end and the back end:
+  the details of the source language stay in the front end, the details of
+  the target machine stay in the back end.
+  Without it every new machine needs a full new compiler. With m languages
+  and n machines you would write m front ends, m x n optimizers and
+  m x n code generators, and the optimizer - one of the largest and hardest
+  parts of a compiler - could not be reused.
+  With an IR you write only m front ends, 1 machine-independent optimizer
+  and n code generators. The analysis part stays the same for every
+  machine; only the synthesis part changes. It is also easier to improve
+  performance by optimizing the intermediate code.
+
+Kinds of intermediate representation
+  High-level IR  close to the source language: easy to generate, easy to
+                 modify for performance, but less suited to machine-level
+                 optimization.
+  Low-level IR   close to the target machine: good for register and memory
+                 allocation and instruction selection, i.e. machine-dependent
+                 optimization. Three-address code is of this kind.
+  Language specific (e.g. Java byte code) or language independent.
+  A good IR is easy to produce, easy to translate to machine code, a sort of
+  universal assembly language, and has NO machine-specific parameters
+  (no registers, no addresses).
+  By form:   graphical  - syntax tree, DAG, control-flow graph
+             tuple      - three-address code (quadruples, triples, indirect triples)
+             stack      - postfix notation / stack machine code
+  Static Single Assignment (SSA) is a newer form in which every variable is
+  assigned exactly once; it makes some optimizations more effective. This app
+  does not build SSA.
+
 Intermediate representations
   The front end (lexical + syntax + semantic) turns the source into an
   intermediate representation (IR). The IR does not depend on the machine,
@@ -1173,6 +1324,25 @@ Kinds of three-address instructions
   if x rel y goto L    conditional jump
   param x / call p, n / return x      procedure calls
   x = y[i]  /  x[i] = y               array access (i is a byte offset)
+
+Instruction names: the lecture and this app
+  func begin f / func end      func f(params) / endfunc
+  param p                      param x                 value parameter
+  refparam p                   param &x                the ADDRESS of x is passed
+  call f, n                    t = call f, n
+  return / return a            ret / ret x
+  a = b[i]  /  a[i] = b        same (the index is a byte offset)
+  a = &b                       &x  (only as an argument: references and arrays)
+  *a = b  /  a = *b            a[0] = b  /  a = b[0]  (a reference parameter holds an address;
+                               offset 0 reads or writes the variable it points to)
+  Also in this app:  alloc (an array's size), print / read (cout, cin),
+  x = (type) y (conversion).
+
+Parse tree, syntax tree, DAG
+  For  id + id * id  the parse tree has a node for every grammar symbol
+  (E, T, F chains), the syntax tree keeps only the operators and operands,
+  and the DAG additionally shares equal sub-expressions (the two ids become
+  one node). The Expression Lab shows all three, with their node counts.
 
 Addresses
   A source NAME, a CONSTANT, or a compiler-made TEMPORARY (t1, t2 ...).

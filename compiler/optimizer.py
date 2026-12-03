@@ -591,13 +591,21 @@ def licm(code: list[Instr], ctx: _Ctx, rec: _Rec) -> tuple[list[Instr], bool]:
         has_call = any(ins.op == "call" for ins in body)
         invariant: set[str] = set()
         hoisted: list[Instr] = []
+        split: dict[int, Instr] = {}  # a named variable's assignment: the computation moves, the copy stays
+        top = max((int(m) for i in code for m in (x[1:] for x in (i.res, i.a1, i.a2) if TEMP_RE.match(x or ""))), default=0)
         moved = True
         while moved:
             moved = False
             for ins in body:
-                if ins in hoisted or ins.op not in ("bin", "un", "cast"):
+                if ins in hoisted or id(ins) in split or ins.op not in ("bin", "un", "cast"):
                     continue
-                if not TEMP_RE.match(ins.res) or ins.res in ctx.multi or defcount[ins.res] != 1:
+                named = not TEMP_RE.match(ins.res)
+                if named:
+                    # x = y + z  with a plain local variable x: compute y + z into a new temporary before the loop
+                    if (ins.res in ctx.unsafe or not _is_var(ins.res) or ins.res in (ins.a1, ins.a2)
+                            or ins.res in ctx.params):
+                        continue
+                elif ins.res in ctx.multi or defcount[ins.res] != 1:
                     continue
                 if ins.op == "bin" and ins.sym in ("/", "%"):
                     continue  # might trap, so it must not run when the loop would not
@@ -611,7 +619,14 @@ def licm(code: list[Instr], ctx: _Ctx, rec: _Rec) -> tuple[list[Instr], bool]:
                         ok = False
                     elif not _is_var(v):
                         ok = False
-                if ok:
+                if ok and named:
+                    top += 1
+                    tmp = f"t{top}"
+                    hoisted.append(replace(ins, res=tmp))
+                    split[id(ins)] = replace(ins, op="copy", a1=tmp, a2="", sym="")
+                    invariant.add(tmp)
+                    moved = True
+                elif ok:
                     hoisted.append(ins)
                     invariant.add(ins.res)
                     moved = True
@@ -620,7 +635,8 @@ def licm(code: list[Instr], ctx: _Ctx, rec: _Rec) -> tuple[list[Instr], bool]:
                 rec.log("licm", ins.text(), "(moved before the loop)",
                         "its operands do not change inside the loop, so it is computed once", ins)
             ids = {id(h) for h in hoisted}
-            new_code = code[:start] + hoisted + code[start:end + 1] + [i for i in body if id(i) not in ids] + code[tail + 1:]
+            new_body = [split.get(id(i), i) for i in body if id(i) not in ids]
+            new_code = code[:start] + hoisted + code[start:end + 1] + new_body + code[tail + 1:]
             code[:] = new_code
             return code, True  # positions changed: let the next round continue
     return code, False
@@ -799,6 +815,24 @@ Why optimize?
   rewrites it into code that does the same job with fewer or cheaper steps.
   Rule number one: the program must do EXACTLY the same as before. When a
   change is not provably safe, the optimizer leaves the code alone.
+  Code from the straightforward algorithms can often run faster, take less
+  space, or both. The improvement comes from program transformations called
+  optimizations. The process eliminates unwanted code lines and rearranges
+  the statements of the code.
+  Advantages of optimized code:
+    - it executes faster
+    - it uses memory efficiently
+    - it gives better performance
+
+The techniques of the lecture and the passes that do them
+  1. Compile-time evaluation   constant folding        pass "fold"
+                               constant propagation    pass "constprop" (+ "copyprop")
+  2. Common sub-expression elimination                 pass "cse"
+  3. Code movement (out of a loop)                     pass "licm"
+  4. Dead code elimination     never executed, unreachable, or output never used
+                                                       passes "unreachable", "jumps", "dce"
+  5. Strength reduction        A * 2  ->  A + A        pass "strength"
+  The "Lecture Examples" tab loads the lecture's own examples so you can watch each technique work.
 
 Machine-independent optimization
   These passes work on the three-address code, before any machine is known.
@@ -852,3 +886,39 @@ Why some things are NOT optimized here
   so they are left alone. Divisions are never moved out of a loop: they could
   trap when the loop would not have run.
 """
+
+
+# ====================================================================== the lecture's examples
+# (title, technique, program, pass that must fire, what to look for, input values for a test run)
+LECTURE_EXAMPLES: list[tuple[str, str, str, str, str, list]] = [
+    ("Circumference of a circle  (22/7) x Diameter", "Constant folding",
+     "#include <iostream>\nusing namespace std;\nint main() {\n    double diameter;\n    cin >> diameter;\n"
+     "    double circumference = (22.0 / 7.0) * diameter;\n    cout << circumference << endl;\n    return 0;\n}\n",
+     "fold", "22.0 / 7.0 is computed by the compiler; only one multiplication is left", [7.0]),
+    ("a = 3.14157 / 2", "Constant folding",
+     "#include <iostream>\nusing namespace std;\nint main() {\n    double a = 3.14157 / 2;\n    cout << a << endl;\n"
+     "    return 0;\n}\n",
+     "fold", "the division is gone: a is the constant 1.570785", []),
+    ("Area of a circle  pi x radius x radius", "Constant propagation",
+     "#include <iostream>\nusing namespace std;\nint main() {\n    double pi = 3.14;\n    int radius = 10;\n"
+     "    double area = pi * radius * radius;\n    cout << area << endl;\n    return 0;\n}\n",
+     "constprop", "pi and radius are replaced by their values, then 3.14 x 10 x 10 is folded to 314", []),
+    ("S1 = 4*i ... S4 = 4*i  (array indexes)", "Common sub-expression elimination",
+     "#include <iostream>\nusing namespace std;\nint main() {\n    int a[10] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};\n"
+     "    int b[10] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1};\n    int i, n;\n    cin >> i >> n;\n    int x = a[i];\n"
+     "    int y = b[i] + n;\n    cout << x << y << endl;\n    return 0;\n}\n",
+     "cse", "the byte offset i * 4 is computed once and used for both a[i] and b[i]", [2, 5]),
+    ("x = y + z inside a loop", "Code movement",
+     "#include <iostream>\nusing namespace std;\nint main() {\n    int n, y, z, x = 0;\n    int a[50];\n"
+     "    cin >> n >> y >> z;\n    for (int j = 0; j < n; j++) {\n        x = y + z;\n        a[j] = 6 * x * j;\n    }\n"
+     "    cout << x << a[n - 1] << endl;\n    return 0;\n}\n",
+     "licm", "x = y + z does not change in the loop, so it is moved in front of the loop", [5, 2, 3]),
+    ("i = 0; if (i == 1) { a = x + 5; }", "Dead code elimination",
+     "#include <iostream>\nusing namespace std;\nint main() {\n    int i = 0;\n    int a = 0;\n    int x = 7;\n"
+     "    if (i == 1) {\n        a = x + 5;\n    }\n    cout << i << endl;\n    return 0;\n}\n",
+     "unreachable", "the condition is always false, so the block is never executed and is deleted", []),
+    ("B = A x 2", "Strength reduction",
+     "#include <iostream>\nusing namespace std;\nint main() {\n    int A;\n    cin >> A;\n    int B = A * 2;\n"
+     "    cout << B << endl;\n    return 0;\n}\n",
+     "strength", "the multiplication by 2 becomes the cheaper A + A", [21]),
+]
