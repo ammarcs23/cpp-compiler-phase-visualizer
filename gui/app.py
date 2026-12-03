@@ -205,7 +205,7 @@ class App(ctk.CTk):
         self.syntax_view = SyntaxView(host, on_highlight=self._highlight, on_goto=self._goto)
         self.sem_view = SemanticView(host, on_highlight=self._highlight, on_goto=self._goto, on_try=self._try_example)
         self.icg_view = IcgView(host, on_highlight=self._highlight)
-        self.opt_view = OptimizeView(host, on_highlight=self._highlight)
+        self.opt_view = OptimizeView(host, on_highlight=self._highlight, on_try=self._try_example)
         self.cg_view = CodegenView(host, on_highlight=self._highlight)
         self.lab_view = GrammarLabView(host)
         self.views = {"lexical": self.lex_view, "syntax": self.syntax_view, "semantic": self.sem_view,

@@ -12,7 +12,7 @@ from typing import Callable, Optional, Sequence
 
 import customtkinter as ctk
 
-from compiler.icg import NOTATION, SCHEME_ROWS, Block, ICGResult, Instr, run_expr_lab
+from compiler.icg import LAB_PRESETS, NOTATION, SCHEME_ROWS, Block, ICGResult, Instr, run_expr_lab
 from compiler.pipeline import CompilationResult
 
 from .semantic_view import AttrTree
@@ -503,7 +503,8 @@ class TreePage(ctk.CTkFrame):
 
 
 class ExprLabPage(ctk.CTkFrame):
-    SUBTABS = (("Postfix & DAG", "Tree vs DAG code", "Quads & Triples"),)
+    SUBTABS = (("Postfix & DAG", "Tree Forms", "Tree vs DAG code", "Quads & Triples"),)
+    PRESETS = LAB_PRESETS
 
     def __init__(self, master) -> None:
         super().__init__(master, fg_color="transparent")
@@ -521,6 +522,9 @@ class ExprLabPage(ctk.CTkFrame):
         self.type_menu = ctk.CTkOptionMenu(row, values=["int", "double"], width=84, height=32)
         self.type_menu.pack(side="left", padx=6)
         ctk.CTkButton(row, text="Run", width=70, height=32, command=self.run).pack(side="left")
+        self.preset_menu = ctk.CTkOptionMenu(row, values=[n for n, _e in self.PRESETS], width=210, height=32,
+                                             command=self._preset)
+        self.preset_menu.pack(side="left", padx=(10, 0))
         self.summary = ctk.CTkLabel(self, text="", anchor="w", font=ctk.CTkFont(size=12, weight="bold"))
         self.summary.grid(row=2, column=0, sticky="w")
         body = ctk.CTkFrame(self, fg_color="transparent")
@@ -549,6 +553,23 @@ class ExprLabPage(ctk.CTkFrame):
         self.pages["Postfix & DAG"] = p
 
         p = ctk.CTkFrame(host, fg_color="transparent")
+        p.grid_columnconfigure((0, 1, 2), weight=1)
+        p.grid_rowconfigure(1, weight=1)
+        self.forms_heads = []
+        self.forms_boxes = []
+        for col in range(3):
+            head = ctk.CTkLabel(p, text="", anchor="w", font=ctk.CTkFont(size=12, weight="bold"))
+            head.grid(row=0, column=col, sticky="w", padx=(0 if col == 0 else 6, 0))
+            box = make_box(p, font_size=12, wrap="none")
+            box.grid(row=1, column=col, sticky="nsew", padx=(0 if col == 0 else 4, 0 if col == 2 else 4))
+            self.forms_heads.append(head)
+            self.forms_boxes.append(box)
+        self.forms_note = ctk.CTkLabel(p, text="", anchor="w", justify="left", text_color=C("muted"),
+                                       font=ctk.CTkFont(size=12), wraplength=640)
+        self.forms_note.grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        self.pages["Tree Forms"] = p
+
+        p = ctk.CTkFrame(host, fg_color="transparent")
         p.grid_columnconfigure((0, 1), weight=1)
         p.grid_rowconfigure(1, weight=1)
         self.tree_head = ctk.CTkLabel(p, text="", anchor="w", font=ctk.CTkFont(size=12, weight="bold"))
@@ -564,14 +585,21 @@ class ExprLabPage(ctk.CTkFrame):
         self.pages["Tree vs DAG code"] = p
 
         p = ctk.CTkFrame(host, fg_color="transparent")
-        p.grid_columnconfigure((0, 1), weight=1)
-        p.grid_rowconfigure(0, weight=1)
-        self.quads = DataTable(p, columns=(("no", "#", 30, "center"), ("op", "op", 52, "w"), ("a1", "arg1", 56, "w"),
-                                           ("a2", "arg2", 56, "w"), ("res", "result", 60, "w")), stretch="res")
-        self.quads.grid(row=0, column=0, sticky="nsew", padx=(0, 4))
-        self.trip = DataTable(p, columns=(("no", "#", 36, "center"), ("op", "op", 56, "w"), ("a1", "arg1", 64, "w"),
-                                          ("a2", "arg2", 64, "w")), stretch="a2")
-        self.trip.grid(row=0, column=1, sticky="nsew", padx=(4, 0))
+        p.grid_columnconfigure((0, 1, 2), weight=1)
+        p.grid_rowconfigure(1, weight=1)
+        for col, title in enumerate(("Quadruples", "Triples", "Indirect triples (statement → triple)")):
+            ctk.CTkLabel(p, text=title, anchor="w", font=ctk.CTkFont(size=12, weight="bold")).grid(
+                row=0, column=col, sticky="w", padx=(0 if col == 0 else 4, 0))
+        self.quads = DataTable(p, columns=(("no", "#", 28, "center"), ("op", "op", 46, "w"), ("a1", "arg1", 50, "w"),
+                                           ("a2", "arg2", 50, "w"), ("res", "result", 52, "w")), stretch="res")
+        self.quads.grid(row=1, column=0, sticky="nsew", padx=(0, 4))
+        self.trip = DataTable(p, columns=(("no", "#", 34, "center"), ("op", "op", 46, "w"), ("a1", "arg1", 56, "w"),
+                                          ("a2", "arg2", 56, "w")), stretch="a2")
+        self.trip.grid(row=1, column=1, sticky="nsew", padx=4)
+        self.indirect = DataTable(p, columns=(("st", "stmt", 40, "center"), ("ptr", "→", 46, "center"),
+                                              ("op", "op", 46, "w"), ("a1", "arg1", 52, "w"), ("a2", "arg2", 52, "w")),
+                                  stretch="a2")
+        self.indirect.grid(row=1, column=2, sticky="nsew", padx=(4, 0))
         self.pages["Quads & Triples"] = p
         for page in self.pages.values():
             page.grid(row=0, column=0, sticky="nsew")
@@ -584,11 +612,21 @@ class ExprLabPage(ctk.CTkFrame):
         self.dag.set_row_colors({"leaf": "muted", "op": "text", "shared": "warn"})
         self.quads.set_row_colors({"q": "text"})
         self.trip.set_row_colors({"q": "text"})
+        self.indirect.set_row_colors({"q": "text"})
+        for box in self.forms_boxes:
+            box.tag_config("shared", foreground=P("warn"))
         for box in (self.tree_code, self.dag_code):
             box.tag_config("shared", foreground=P("warn"))
 
     def _switch(self, name: str) -> None:
         self.pages[name].tkraise()
+
+    def _preset(self, name: str) -> None:
+        expr = dict(self.PRESETS).get(name, "")
+        if expr:
+            self.entry.delete(0, "end")
+            self.entry.insert(0, expr)
+            self.run()
 
     def run(self) -> None:
         lab = run_expr_lab(self.entry.get(), self.type_menu.get())
@@ -618,9 +656,30 @@ class ExprLabPage(ctk.CTkFrame):
             op, a1, a2, res = ins.quad()
             self.quads.add(str(k), (k, op, a1, a2, res), tag="q")
         self.trip.clear()
+        self.indirect.clear()
         if lab.triples is not None:
             for t in lab.triples.triples:
                 self.trip.add(str(t.no), (f"({t.no})", t.op, t.a1, t.a2), tag="q")
+            by_no = {t.no: t for t in lab.triples.indirect_triples}
+            for k, ptr in lab.triples.order:
+                t = by_no.get(int(ptr.strip("()")))
+                if t is not None:
+                    self.indirect.add(str(k), (f"({k})", ptr, t.op, t.a1, t.a2), tag="q")
+        heads = (f"Parse tree  ({lab.parse_nodes} nodes)" if lab.parse_tree else "Parse tree",
+                 f"Syntax tree  ({lab.syntax_nodes} nodes)", f"DAG  ({len(lab.dag)} nodes)")
+        for head, text in zip(self.forms_heads, heads):
+            head.configure(text=text)
+        set_text(self.forms_boxes[0], [(ln + "\n", None) for ln in lab.parse_tree] or
+                 [("(no parse tree: " + lab.parse_note + ")\n", None)])
+        set_text(self.forms_boxes[1], [(ln + "\n", None) for ln in lab.syntax_tree])
+        set_text(self.forms_boxes[2], [(ln + "\n", "shared" if "SHARED" in ln or "used" in ln else None) for ln in lab.dag_text])
+        if lab.parse_tree:
+            self.forms_note.configure(
+                text=f"The parse tree has a node for every grammar symbol of  E → E+T | T,  T → T*F | F,  F → (E) | id  "
+                     f"({lab.parse_nodes} nodes). The syntax tree keeps only operators and operands ({lab.syntax_nodes}). "
+                     f"The DAG shares equal sub-expressions ({len(lab.dag)} nodes, yellow = shared).")
+        else:
+            self.forms_note.configure(text="The parse tree is drawn for the lecture's arithmetic grammar only: " + lab.parse_note + ".")
 
 
 class SchemePage(ctk.CTkFrame):

@@ -12,7 +12,7 @@ from typing import Callable, Optional, Sequence
 import customtkinter as ctk
 
 from compiler.icg import ICGResult, Instr
-from compiler.optimizer import NOTATION, PASSES, OptResult, optimize
+from compiler.optimizer import LECTURE_EXAMPLES, NOTATION, PASSES, OptResult, optimize
 from compiler.pipeline import CompilationResult
 
 from .icg_view import CodePage, FlowPage, QuadPage
@@ -308,6 +308,44 @@ class FlowCompare(ctk.CTkFrame):
             self.flow.show(self.opt.before if which == "Before" else self.opt.after)
 
 
+class LectureExamplesPage(ctk.CTkFrame):
+    """The examples of the lecture slides: load one, press Compile, watch the technique in the Pass Log."""
+
+    def __init__(self, master, on_try: Optional[Callable[[str], None]]) -> None:
+        super().__init__(master, fg_color="transparent")
+        self.on_try = on_try
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(2, weight=1)
+        self.grid_rowconfigure(3, weight=1)
+        _muted(self, "The examples from the lecture slides, written as small programs. Select one and press the button: "
+                     "it goes into the editor and is compiled. Then open Pass Log or Before / After to see the technique "
+                     "work.").grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        self.btn = ctk.CTkButton(self, text="Load this example and compile", width=230, height=28, command=self._try,
+                                 state="disabled")
+        self.btn.grid(row=1, column=0, sticky="w", pady=(0, 6))
+        self.table = DataTable(
+            self, columns=(("tech", "Technique", 170, "w"), ("ex", "Example", 250, "w"), ("look", "What to look for", 300, "w")),
+            stretch="look", on_select=self._picked, rows=7)
+        self.table.grid(row=2, column=0, sticky="nsew")
+        self.box = make_box(self, font_size=12, wrap="none")
+        self.box.grid(row=3, column=0, sticky="nsew", pady=(6, 0))
+        self.refresh_theme()
+        for k, (title, tech, _code, _key, look, _inp) in enumerate(LECTURE_EXAMPLES):
+            self.table.add(str(k), (tech, title, look), tag="row")
+
+    def refresh_theme(self) -> None:
+        self.table.set_row_colors({"row": "text"})
+
+    def _picked(self, iid: str) -> None:
+        self.btn.configure(state="normal" if self.on_try else "disabled")
+        set_text(self.box, [(LECTURE_EXAMPLES[int(iid)][2], None)])
+
+    def _try(self) -> None:
+        sel = self.table.tree.selection()
+        if sel and self.on_try:
+            self.on_try(LECTURE_EXAMPLES[int(sel[0])][2])
+
+
 class NotationPage(ctk.CTkFrame):
     def __init__(self, master) -> None:
         super().__init__(master, fg_color="transparent")
@@ -326,9 +364,11 @@ class NotationPage(ctk.CTkFrame):
 # ---------------------------------------------------------------------------- view
 class OptimizeView(ctk.CTkFrame):
     TAB_ROWS = (("Before / After", "Optimized Code", "Pass Log", "Passes"),
-                ("Data Flow", "Flow Graph", "Quadruples", "Techniques"))
+                ("Data Flow", "Flow Graph", "Quadruples", "Techniques"),
+                ("Lecture Examples",))
 
-    def __init__(self, master, on_highlight: Callable[[Sequence[Range]], None]) -> None:
+    def __init__(self, master, on_highlight: Callable[[Sequence[Range]], None],
+                 on_try: Optional[Callable[[str], None]] = None) -> None:
         super().__init__(master, fg_color="transparent")
         self.result: Optional[CompilationResult] = None
         self.grid_columnconfigure(0, weight=1)
@@ -349,9 +389,11 @@ class OptimizeView(ctk.CTkFrame):
         self.flow = FlowCompare(host)
         self.quads = QuadPage(host, on_highlight)
         self.notation = NotationPage(host)
+        self.examples = LectureExamplesPage(host, on_try)
         self.pages = {
             "Before / After": self.compare, "Optimized Code": self.code, "Pass Log": self.log, "Passes": self.passes,
             "Data Flow": self.flow_data, "Flow Graph": self.flow, "Quadruples": self.quads, "Techniques": self.notation,
+            "Lecture Examples": self.examples,
         }
         for page in self.pages.values():
             page.grid(row=0, column=0, sticky="nsew")
