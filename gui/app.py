@@ -17,7 +17,9 @@ from compiler.lexer import Lexer
 
 from .chooser import ResultChooser
 from .editor import CodeEditor
+from compiler.grammar_lab import PRESETS
 from .lab_view import GrammarLabView
+from .mylang_view import AJLangView
 from .lexical_view import LexicalView
 from .icg_view import IcgView
 from .codegen_view import CodegenView
@@ -28,7 +30,7 @@ from .theme import C
 from .tree_canvas import TreeCanvas  # noqa: F401  (kept so a missing module fails at start-up)
 
 APP_NAME = "Compiler Visualizer"
-APP_VERSION = "0.7.0"
+APP_VERSION = "0.8.0"
 
 STARTER_CODE = """\
 #include <iostream>
@@ -131,6 +133,19 @@ class App(ctk.CTk):
             sb, text="FIRST/FOLLOW, LL(1), shift-reduce,\nambiguity for any grammar", justify="left",
             text_color=C("muted"), font=ctk.CTkFont(size=11),
         ).pack(anchor="w", padx=20, pady=(0, 0))
+        aj_row = ctk.CTkFrame(sb, fg_color="transparent")
+        aj_row.pack(fill="x", padx=10, pady=(10, 2))
+        ctk.CTkLabel(aj_row, text="●", width=18, text_color=C("accent")).pack(side="left", padx=(6, 0))
+        aj_btn = ctk.CTkButton(
+            aj_row, text="AJLang (our language)", anchor="w", height=36, fg_color="transparent",
+            hover_color=C("panel2"), text_color=C("text"), command=lambda: self.show_phase("aj"),
+        )
+        aj_btn.pack(side="left", fill="x", expand=True)
+        self.tool_buttons["aj"] = aj_btn
+        ctk.CTkLabel(
+            sb, text="6 rules, own grammar, translator", justify="left",
+            text_color=C("muted"), font=ctk.CTkFont(size=11),
+        ).pack(anchor="w", padx=20, pady=(0, 0))
 
         bottom = ctk.CTkFrame(sb, fg_color="transparent")
         bottom.pack(side="bottom", fill="x", padx=20, pady=18)
@@ -162,6 +177,17 @@ class App(ctk.CTk):
         """Put an example program in the editor and compile it (used by the Semantic Errors tab)."""
         self.editor.set_text(code)
         self.run_compile()
+
+    def _compile_translated(self, cpp: str) -> None:
+        """AJLang page: the translated C++ goes into the editor and through the six phases."""
+        self.editor.set_text(cpp)
+        self.run_compile()
+
+    def _aj_grammar(self) -> None:
+        """AJLang page: show the AJLang grammar in the Grammar Lab."""
+        name = next(n for n in PRESETS if n.startswith("Own language"))
+        self.lab_view._load_preset(name)
+        self.show_phase("lab")
 
     def _build_main(self) -> None:
         main = ctk.CTkFrame(self, fg_color="transparent")
@@ -208,9 +234,10 @@ class App(ctk.CTk):
         self.opt_view = OptimizeView(host, on_highlight=self._highlight, on_try=self._try_example)
         self.cg_view = CodegenView(host, on_highlight=self._highlight)
         self.lab_view = GrammarLabView(host)
+        self.aj_view = AJLangView(host, on_compile=self._compile_translated, on_grammar=self._aj_grammar)
         self.views = {"lexical": self.lex_view, "syntax": self.syntax_view, "semantic": self.sem_view,
                       "icg": self.icg_view, "optimize": self.opt_view,
-                      "codegen": self.cg_view, "lab": self.lab_view}
+                      "codegen": self.cg_view, "lab": self.lab_view, "aj": self.aj_view}
         for view in self.views.values():
             view.grid(row=0, column=0, sticky="nsew")
 
@@ -297,7 +324,7 @@ class App(ctk.CTk):
         if key not in self.views:
             return
         self.current_phase = key
-        lab = key == "lab"
+        lab = key in ("lab", "aj")
         # The Grammar Lab has its own inputs: it takes the whole window, without the C++ editor.
         if lab:
             self.left.grid_remove()
@@ -327,6 +354,7 @@ class App(ctk.CTk):
         self.opt_view.refresh_theme()
         self.cg_view.refresh_theme()
         self.lab_view.refresh_theme()
+        self.aj_view.refresh_theme()
 
     # ============================================================ status
     def _update_phase_dots(self, status: dict[str, str]) -> None:

@@ -1,13 +1,16 @@
+<p align="center"><img src="assets/logo_horizontal.png" alt="Compiler Visualizer" width="420"></p>
+
 # Compiler Visualizer
 
 A desktop app that shows what every phase of a compiler does to your C++ code, step by step.
 Write (or paste) a C++ program, press **Compile**, and inspect each phase.
+The project also contains **AJLang**, a small language of our own (6 rules, its own grammar and translator) that runs through the same six phases.
 
 **Developed by** Ammar Jahangir  
 **Supervised by** Dr. Shafina Bibi  
 **University of Kotli, AJ&K**
 
-Built with Python and CustomTkinter. The compiler itself (`compiler/`) contains no GUI code,
+Version 0.8.0. Built with Python and CustomTkinter. The compiler itself (`compiler/`) contains no GUI code,
 so each phase can be tested and extended on its own.
 
 ## Features
@@ -45,7 +48,7 @@ Tabs: **Tokens, Symbol Table, Operations, Scopes, Patterns, Preprocessor, Recove
 - Syntax errors are reported with their position (for example a missing `;`) and marked in the editor.
 
 ### Semantic analysis
-Tabs: **Decorated AST, Evaluation Steps, Symbols & Types, Conversions, Attribute Grammar, SDT Lab, SDT Notation.**
+Tabs: **Decorated AST, Evaluation Steps, Symbols & Types, Conversions, Attribute Grammar, SDT Lab, SDT Notation, Why Semantics, Semantic Errors.**
 - **Semantic errors**: undeclared names (with "did you mean"), redeclaration, type mismatch, invalid operands, wrong argument count or type, bad `return`, assignment to `const` or a non-lvalue, array size / index / bounds, `break` outside a loop, division by zero, bad conditions.
 - **Warnings**: narrowing conversions, use before a value is given, unused variables, unreachable code, missing `main`, missing `return`.
 - **Decorated (annotated) AST**: the AST with `type`, `val` and other attributes on every node, as a table or a diagram. Selecting a node highlights it in the editor.
@@ -54,6 +57,8 @@ Tabs: **Decorated AST, Evaluation Steps, Symbols & Types, Conversions, Attribute
 - **Attribute Grammar**: the SDD (production + semantic rule) the analyzer implements; S-attributed vs L-attributed.
 - **SDT Lab**: type an expression: annotated parse tree, evaluation order, dependency graph, top-down (L-attributed) and bottom-up (postfix, value stack) translation, and the inherited attribute `L.inh` for declarations such as `int a, b, c;`.
 - **SDT Notation**: SDD vs SDT, `{ action }` syntax, synthesized and inherited attributes.
+- **Why Semantics**: what semantic analysis adds beyond syntax (lecture 10 theory).
+- **Semantic Errors**: a catalogue of typical errors; **Load this example** puts the example in the editor and compiles it.
 
 ### Intermediate code generation
 Tabs: **Three-Address Code, Quadruples, Triples, Indirect Triples, Basic Blocks, Flow Graph, Generation Steps, Address Tree, Expression Lab, Translation Scheme, Notation.**
@@ -63,16 +68,19 @@ Tabs: **Three-Address Code, Quadruples, Triples, Indirect Triples, Basic Blocks,
 - **Basic blocks** (leaders) and a drawn **control-flow graph** with back edges for loops.
 - **Generation Steps**: for every instruction, the grammar rule and the `gen()` action that produced it.
 - **Address Tree**: the AST with the `addr` attribute of every expression.
-- **Expression Lab**: one expression as postfix, DAG (shared sub-expressions) and TAC from the tree versus the DAG.
+- **Expression Lab**: one expression as postfix, DAG (shared sub-expressions), **Tree Forms** (parse tree, syntax tree and DAG side by side), TAC from the tree versus the DAG, and quadruples, triples and indirect triples. A **Presets** menu loads the practice expressions from the lecture.
+- **Notation**: why an intermediate representation (m + n instead of m × n translators), kinds of IR (high-level / low-level, graphical / tuple / stack, SSA mentioned), and the TAC instruction names.
 
 ### Optimization
-Tabs: **Before / After, Optimized Code, Pass Log, Passes, Data Flow, Flow Graph, Quadruples, Techniques.**
+Tabs: **Before / After, Optimized Code, Pass Log, Passes, Data Flow, Flow Graph, Quadruples, Techniques, Lecture Examples.**
 - Ten passes: constant propagation, copy propagation, constant folding, algebraic simplification, strength reduction, common sub-expressions, jump optimization, unreachable code, loop-invariant code motion and dead code elimination. They run in rounds until nothing changes.
 - **Before / After**: the two versions side by side (red = removed, orange = changed, green = new or moved).
 - **Pass Log**: every single change with the reason ("`b` is the constant 4 at this point"); filter by pass.
 - **Passes**: switch passes on or off and optimize again, to see what each one contributes.
 - **Data Flow**: liveness analysis (USE, DEF, IN, OUT per basic block) that finds the dead code.
 - **Flow Graph**: the control-flow graph before or after optimization.
+- **Techniques**: the definition and advantages of optimization, and a map from every lecture technique to the pass that does it.
+- **Lecture Examples**: seven examples from the slides (constant folding and propagation, common sub-expression, code movement, dead code, strength reduction); one click loads the program into the editor and compiles it.
 - Safe by design: globals, reference parameters and the results of `&&` / `||` are never touched, and divisions are never moved out of a loop. The tests run the three-address code before and after optimization in a small interpreter and compare the output.
 
 ### Code generation
@@ -86,7 +94,8 @@ Tabs: **Assembly, Allocation Trace, Stack Frames, Peephole, Execution, Registers
 - **Registers**: the same program with 3 to 8 registers: more registers, fewer spills, loads and stores.
 - Reference parameters (`int &x`) and array parameters are passed as addresses (`LEA`) and used with `LD` / `ST` through a pointer.
 - The tests compile many programs (recursion, references, arrays, floats, globals, spilling) with 3, 4, 6 and 8 registers, with and without the optimizer and peephole, run them on the simulator and compare the output with the three-address code.
-- Not covered: a real x86/ARM emitter, graph-colouring allocation across blocks, instruction scheduling, string concatenation.
+- **Techniques** tab: what a code generator is, its input, the kinds of target program (absolute, relocatable, assembly) and its four tasks (memory management, instruction selection, instruction scheduling, register allocation).
+- Not covered: a real x86/ARM emitter, graph-colouring allocation across blocks, instruction scheduling (theory only), string concatenation.
 
 ### Grammar Lab (sidebar, under TOOLS)
 Type any context-free grammar and an input sentence; choose a ready-made example from the lectures. It shows:
@@ -98,6 +107,32 @@ Type any context-free grammar and an input sentence; choose a ready-made example
 - **Shift-Reduce**: SLR(1) item sets, ACTION/GOTO table and the shift / reduce trace.
 - **Backtracking**: the top-down parser that tries productions and undoes them.
 - **Ambiguity**: every parse tree of the sentence, with the grouping each one implies.
+
+### AJLang: our own language (sidebar, under TOOLS)
+A tiny language with six rules, designed for this project:
+
+1. Every statement ends with `;`; `{ }` groups statements; `#` starts a comment.
+2. `let x = 5;` declares a whole-number variable (declare before use).
+3. `x = x + 1;` assigns; expressions use `+ - * / %` and brackets.
+4. `show expr;` prints, `ask x;` reads a number (and declares `x` if it is new).
+5. `if a < b { ... } else { ... }`
+6. `while a < b { ... }`
+
+```
+Program  -> StmtList
+StmtList -> Stmt StmtList | ε
+Stmt     -> let id = Expr ; | id = Expr ; | show Expr ; | ask id ; | if Cond Block ElsePart | while Cond Block
+ElsePart -> else Block | ε
+Block    -> { StmtList }
+Cond     -> Expr Rel Expr
+Expr     -> Term Expr'      Expr' -> + Term Expr' | - Term Expr' | ε
+Term     -> Factor Term'    Term' -> * Factor Term' | / Factor Term' | % Factor Term' | ε
+Factor   -> ( Expr ) | num | id
+```
+The grammar is LL(1) (checked by the Grammar Lab, which has it as a preset). Tabs: **The 6 Rules, Grammar, Tokens, C++ Output.**
+- Own scanner, recursive-descent parser and checks (undeclared or redeclared names, missing `;`, missing `}`), with line and column.
+- The program is translated to C++; **Compile through all 6 phases** sends it through the normal pipeline, so it can be inspected phase by phase.
+- Seven examples (factorial, sum, countdown, ...) including two with errors. Limits: whole numbers only, no functions.
 
 ### Other
 - After **Compile**, a dialog asks which phase you want to look at (lexical, syntax, semantic, intermediate code, optimization or code generation) and shows a pass / warning / error summary for each.
@@ -147,6 +182,7 @@ python -m unittest discover -s tests -t .
 Compiler Construction Semester Project/
 ├── main.py                 entry point
 ├── requirements.txt
+├── assets/                 logo (png, svg, ico)
 ├── compiler/               the compiler, no GUI imports
 │   ├── tokens.py           TokenType, Token, keyword tables
 │   ├── errors.py           CompileError (phase, message, line, col)
@@ -166,6 +202,7 @@ Compiler Construction Semester Project/
 │   ├── machine.py          Phase 6: the target machine, assembler and simulator
 │   ├── tacvm.py            interpreter for three-address code (checks)
 │   ├── grammar_lab.py      FIRST/FOLLOW, LL(1), SLR(1), backtracking, ambiguity
+│   ├── mylang.py           AJLang: rules, grammar, scanner, parser, translator to C++
 │   └── pipeline.py         PHASES list and compile_source()
 ├── gui/
 │   ├── app.py              main window, sidebar, toolbar
@@ -178,6 +215,7 @@ Compiler Construction Semester Project/
 │   ├── optimize_view.py    before / after, pass log, pass switches, data flow
 │   ├── codegen_view.py     assembly, allocation trace, frames, peephole, execution
 │   ├── lab_view.py         Grammar Lab
+│   ├── mylang_view.py      AJLang page
 │   ├── tree_panel.py       tree viewer (diagram / outline)
 │   ├── tree_canvas.py      zoomable tree drawing
 │   ├── widgets.py          shared table, banner and message widgets
@@ -191,6 +229,7 @@ Compiler Construction Semester Project/
     ├── test_icg.py         three-address code, quads / triples, blocks
     ├── test_optimizer.py   optimization passes + same-output checks
     ├── test_codegen.py     machine code run on the simulator == three-address code output
+    ├── test_mylang.py      AJLang: grammar is LL(1), programs run, errors
     └── tac_vm.py           imports the interpreter from compiler/tacvm.py
 ```
 

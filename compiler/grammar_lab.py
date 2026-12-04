@@ -1048,6 +1048,8 @@ def analyze(text: str, sentence: str = "", mode: str = "auto") -> LabResult:
 
 
 # ============================================================================ examples
+from .mylang import GRAMMAR as _AJ_GRAMMAR, GRAMMAR_SENTENCE as _AJ_SENTENCE  # noqa: E402
+
 PRESETS: dict[str, tuple[str, str, str]] = {
     "L9  LL(1) table:  E → TE'": (
         "E -> T E'\nE' -> + T E' | ε\nT -> F T'\nT' -> * F T' | ε\nF -> id | ( E )", "id + id * id", "auto"),
@@ -1076,4 +1078,5 @@ PRESETS: dict[str, tuple[str, str, str]] = {
         "E -> E Op E | ( E ) | - E | id\nOp -> + | - | * | /", "id + id * id", "auto"),
     "L8  Left factoring:  A → abc | abd | e": (
         "S -> A\nA -> a b c | a b d | e", "a b d", "auto"),
+    "Own language:  AJLang (6 rules, LL(1))": (_AJ_GRAMMAR, _AJ_SENTENCE, "words"),
 }
