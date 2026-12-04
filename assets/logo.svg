@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0B1220"/><stop offset="1" stop-color="#1E3A8A"/></linearGradient>
+<linearGradient id="ring" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#38BDF8"/><stop offset="1" stop-color="#6366F1"/></linearGradient></defs><rect width="512" height="512" rx="112" fill="url(#bg)"/>
+<path d="M362.5 330.6 A130 130 0 1 1 362.5 181.4" fill="none" stroke="url(#ring)" stroke-width="40" stroke-linecap="round"/>
+<circle cx="362.5" cy="330.6" r="19" fill="#0B1220" stroke="#fff" stroke-width="8"/><circle cx="249.2" cy="385.8" r="19" fill="#0B1220" stroke="#fff" stroke-width="8"/><circle cx="142.3" cy="319.0" r="19" fill="#0B1220" stroke="#fff" stroke-width="8"/><circle cx="142.3" cy="193.0" r="19" fill="#0B1220" stroke="#fff" stroke-width="8"/><circle cx="249.2" cy="126.2" r="19" fill="#0B1220" stroke="#fff" stroke-width="8"/><circle cx="362.5" cy="181.4" r="19" fill="#0B1220" stroke="#fff" stroke-width="8"/>
+<path d="M226 214 L278 256 L226 298" fill="none" stroke="#fff" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M292 304 H336" fill="none" stroke="#38BDF8" stroke-width="26" stroke-linecap="round"/></svg>
