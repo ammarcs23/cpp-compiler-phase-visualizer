@@ -112,11 +112,11 @@ Type any context-free grammar and an input sentence; choose a ready-made example
 A tiny language with six rules, designed for this project:
 
 1. Every statement ends with `;`; `{ }` groups statements; `#` starts a comment.
-2. `let x = 5;` declares a whole-number variable (declare before use; a name declared inside `{ }` lives until the closing `}`).
-3. `x = x + 1;` assigns; expressions use `+ - * / %` and brackets.
+2. `let x = 5;` declares a number variable (`let x;` alone gives 0), `let s = "hi";` a text variable (declare before use; a name declared inside `{ }` lives until the closing `}`).
+3. `x = x + 1;` assigns (a number variable keeps numbers, a text variable keeps text); expressions use `+ - * / %` and brackets.
 4. `show expr;` prints a number, `show "text";` prints a text, `ask x;` reads a number (and declares `x` if it is new).
 5. `if a < b { ... } else { ... }` (the condition may also be in brackets: `if (a < b)`)
-6. `while a < b { ... }`
+6. `while a < b { ... }`, `do { ... } while a < b;` and `for let i = 0; i < 5; i = i + 1 { ... }` (the for header may also be in brackets)
 
 ```
 Program  -> StmtList
@@ -144,7 +144,7 @@ The grammar is LL(1) (checked by the Grammar Lab, which has it as a preset).
 
 Tabs: **The 6 Rules, Grammar, Tokens, Symbols, Parse Tree, AST, Three-Address Code, Optimized Code, Assembly, Output** (type the numbers for `ask`, press Run).
 - The tests compile every example with AJLang and, as a check, also as C++, and require identical output.
-- Nine examples (factorial, sum, countdown, optimizer demo, ...) including three with errors. Limits: whole numbers only (text only directly after `show`), no functions.
+- Seventeen examples (factorial, sum, countdown, optimizer demo, ...) including four with errors. Limits: numbers and text variables (no text arithmetic, no text comparison, no reading text), no functions, no arrays.
 
 ### Other
 - After **Compile**, a dialog asks which phase you want to look at (lexical, syntax, semantic, intermediate code, optimization or code generation) and shows a pass / warning / error summary for each.
