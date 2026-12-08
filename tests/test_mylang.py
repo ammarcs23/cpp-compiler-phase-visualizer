@@ -86,6 +86,43 @@ class AJLangTests(unittest.TestCase):
         self.assertEqual(output("let a = 1;\nwhile (a < 3) { a = a + 1; }\nshow a;"), ["3"])
         self.assertEqual(output("let a = 1;\nif (a + 1) > 1 { show 7; }"), ["7"])
 
+    def test_do_while_and_for(self):
+        self.assertEqual(output(EXAMPLES["Do-while loop"]), ["1", "2", "4", "8", "16", "32", "64"])
+        self.assertEqual(output("do { show 1; } while 0 > 1;"), ["1"])          # runs once, then tests
+        self.assertEqual(output(EXAMPLES["For loop: table of 7"]), [str(7 * i) for i in range(1, 11)])
+        self.assertEqual(output("for (let i = 0; i < 3; i = i + 1) { show i; }"), ["0", "1", "2"])
+        self.assertEqual(output("for let i = 0; i < 2; i = i + 1 { for let j = 0; j < 2; j = j + 1 { show i * 10 + j; } }"),
+                         ["0", "1", "10", "11"])
+        self.assertEqual(output("let i = 0;\nfor i = 3; i < 5; i = i + 1 { show i; }\nshow i;"), ["3", "4", "5"])
+        self.assertIn("not visible", compile_aj("for let i = 0; i < 2; i = i + 1 { }\nshow i;").errors[0].message)
+        for src in (EXAMPLES["Do-while loop"], EXAMPLES["For loop: table of 7"]):
+            self.assertEqual(output(src), cpp_output(src))
+
+    def test_text_variables(self):
+        src = 'let s = "a";\nlet t = s;\nshow t;\ns = "b";\nshow s;\nshow t;'
+        self.assertEqual(output(src), ["a", "b", "a"])
+        self.assertEqual(output(src), cpp_output(src))
+        r = build(src)
+        self.assertEqual({x.name: x.type for x in r.symbols}, {"s": "text", "t": "text"})
+        self.assertEqual(r.icg.types["main:s"], "string")
+        self.assertEqual(simulate(r.codegen.program, []).output, run(r.icg, []))
+        self.assertEqual(output(EXAMPLES["Text variables"]), ["hello", "Ammar", "Dr.", "Shafina"])
+
+    def test_type_errors(self):
+        for src, word in (('let s = "a";\ns = 5;', "holds text"), ('let n = 1;\nn = "a";', "holds int"),
+                          ('let s = "a";\nshow s + 1;', "numbers only"), ('let s = "a";\nif s > 1 { show 1; }', "compare"),
+                          ('let s = "a";\nask s;', "reads a number"),
+                          ('let s = "a";\nif 1 < 2 { let s = 5; }', "already declared")):
+            r = compile_aj(src)
+            self.assertTrue(r.errors and word in r.errors[0].message, (src, [str(e) for e in r.errors]))
+
+    def test_let_without_value_then_ask(self):
+        src = "let a;\nask a;\nlet b = 6;\nshow a + b * 2;\n"
+        self.assertEqual(output(src, [4]), ["16"])
+        self.assertEqual(output(src, [4]), cpp_output(src, [4]))
+        self.assertEqual(output("let a;\nshow a;"), ["0"])
+        self.assertIn("already declared", compile_aj("let a;\nlet a = 2;").errors[0].message)
+
     def test_no_cpp_text_in_the_result(self):
         r = build(EXAMPLES["Sum of 1 to n"])
         self.assertFalse(hasattr(r, "cpp"))

@@ -35,11 +35,13 @@ RULES: tuple[tuple[str, str, str], ...] = (
      "A statement is finished with a semicolon. Statements can be grouped with { and }. "
      "A # starts a comment that runs to the end of the line."),
     ("2", "Declare with let",
-     "let x = 5;  creates a whole-number variable. A name must be declared before it is used, "
+     "let x = 5;  creates a number variable (let x;  alone creates it with the value 0), let s = \"hi\";  creates a text variable (the type comes from the value). "
+     "A name must be declared before it is used, "
      "and cannot be declared twice. A name declared inside { } lives only until the closing }. "
      "Names are case-sensitive (a and A are different) and start with a letter or _ ."),
     ("3", "Assign with =",
-     "x = x + 1;  changes the value of a variable that was already declared. "
+     "x = x + 1;  changes the value of a variable that was already declared (a number variable keeps numbers, a text "
+     "variable keeps text). "
      "Expressions use + - * / % and brackets, with * / % binding tighter than + - ."),
     ("4", "Talk with show and ask",
      "show expr;  prints a number on its own line.  show \"some text\";  prints a text (a string in double quotes, "
@@ -48,18 +50,22 @@ RULES: tuple[tuple[str, str, str], ...] = (
     ("5", "Choose with if / else",
      "if a < b { ... } else { ... }  The else part is optional. Braces are always required. "
      "Conditions compare two expressions with < > <= >= == !=, and may be written in brackets: if (a > 2) { ... }"),
-    ("6", "Repeat with while",
-     "while a < b { ... }  repeats the block while the condition is true."),
+    ("6", "Repeat with while, do-while and for",
+     "while a < b { ... }  tests first.   do { ... } while a < b;  runs the block once, then tests.   "
+     "for let i = 0; i < 5; i = i + 1 { ... }  start; test; step. A name made in the for header lives only inside the loop."),
 )
 
 GRAMMAR = """Program  -> StmtList
 StmtList -> Stmt StmtList | ε
-Stmt     -> let id = Expr ; | id = Expr ; | show Arg ; | ask id ; | if Cond Block ElsePart | while Cond Block
-Arg      -> str | Expr
+Stmt     -> let id LetTail ; | id = Value ; | show Value ; | ask id ; | if Cond Block ElsePart | while Cond Block | do Block while Cond ; | for Init ; Cond ; Step Block
+LetTail  -> = Value | ε
+Init     -> let id = Value | id = Value
+Step     -> id = Value
 ElsePart -> else Block | ε
 Block    -> { StmtList }
 Cond     -> Expr Rel Expr
 Rel      -> < | > | <= | >= | == | !=
+Value    -> str | Expr
 Expr     -> Term Expr'
 Expr'    -> + Term Expr' | - Term Expr' | ε
 Term     -> Factor Term'
@@ -89,12 +95,19 @@ EXAMPLES: dict[str, str] = {
         "let x = 1;\nif 1 > 2 {         # always false\n    x = 99;\n    show x;\n}\nshow x;\n"),
     "Text: show messages": (
         "ask a;\nif a > 2 {\n    show \"a is greater\";\n} else {\n    show \"a is small\";\n}\nshow a;\n"),
+    "Do-while loop": (
+        "let n = 1;\ndo {\n    show n;\n    n = n * 2;\n} while n < 100;\n"),
+    "For loop: table of 7": (
+        "for let i = 1; i <= 10; i = i + 1 {\n    show 7 * i;\n}\n"),
+    "Text variables": (
+        "let greeting = \"hello\";\nlet name = \"Ammar\";\nshow greeting;\nshow name;\nname = \"Dr. Shafina\";\nshow name;\n"),
+    "Error: text and number mixed": "let s = \"hi\";\nlet n = 5;\ns = n;\nshow s + 1;\n",
     "Error: undeclared name": "let a = 1;\nshow a + b;\n",
     "Error: name used outside its block": "let a = 1;\nif a > 0 {\n    let t = 5;\n}\nshow t;\n",
     "Error: missing semicolon": "let a = 1\nshow a;\n",
 }
 
-KEYWORDS = {"let", "show", "ask", "if", "else", "while"}
+KEYWORDS = {"let", "show", "ask", "if", "else", "while", "do", "for"}
 _TWO = {"<=", ">=", "==", "!="}
 _ONE = set("+-*/%()<>={};")
 _NEGATE = {"<": ">=", ">": "<=", "<=": ">", ">=": "<", "==": "!=", "!=": "=="}
@@ -328,20 +341,18 @@ class _Parser:
         if self._is("let"):
             self.p += 1
             name = self._ident("after 'let'")
-            eq = self._expect("=")
-            pe, ae = self.expr()
+            if self._is(";"):                      # LetTail -> ε :  let a;   (the value is 0)
+                semi = self._expect(";")
+                node = self._ast("let", "stmt", "Let", t, self._id_ast(name))
+                return _nt("Stmt", _term("let"), _term(name.text), _nt("LetTail", _eps()), semi), node
+            eq = self._expect("=", "or ';' after the name")
+            pe, ae = self.value()
             semi = self._expect(";")
             node = self._ast("let", "stmt", "Let", t, self._id_ast(name), ae)
-            return _nt("Stmt", _term("let"), _term(name.text), eq, pe, semi), node
+            return _nt("Stmt", _term("let"), _term(name.text), _nt("LetTail", eq, pe), semi), node
         if self._is("show"):
             self.p += 1
-            if self.cur.kind == "str":
-                s_tok = self.cur
-                self.p += 1
-                pe, ae = _nt("Arg", _term(s_tok.text)), self._ast(s_tok.text, "literal", "String", s_tok)
-            else:
-                pe0, ae = self.expr()
-                pe = _nt("Arg", pe0)
+            pe, ae = self.value()
             semi = self._expect(";")
             return _nt("Stmt", _term("show"), pe, semi), self._ast("show", "stmt", "Show", t, ae)
         if self._is("ask"):
@@ -369,15 +380,53 @@ class _Parser:
             pc, ac = self.cond()
             pb, ab = self.block()
             return _nt("Stmt", _term("while"), pc, pb), self._ast("while", "stmt", "While", t, ac, ab)
+        if self._is("do"):
+            self.p += 1
+            pb, ab = self.block()
+            w = self._expect("while", "after the block of a do-loop")
+            pc, ac = self.cond()
+            semi = self._expect(";")
+            return _nt("Stmt", _term("do"), pb, w, pc, semi), self._ast("do", "stmt", "DoWhile", t, ab, ac)
+        if self._is("for"):
+            self.p += 1
+            paren = self._is("(")
+            if paren:
+                self.p += 1
+            pi, ai = self.for_part(True)
+            s1 = self._expect(";", "after the start of the for loop")
+            pc, ac = self.cond()
+            s2 = self._expect(";", "after the test of the for loop")
+            ps, as_ = self.for_part(False)
+            if paren:
+                self._expect(")")
+            pb, ab = self.block()
+            return (_nt("Stmt", _term("for"), pi, s1, pc, s2, ps, pb),
+                    self._ast("for", "stmt", "For", t, ai, ac, as_, ab))
         if t.kind == "id":
             self.p += 1
             eq = self._expect("=", "to assign a value")
-            pe, ae = self.expr()
+            pe, ae = self.value()
             semi = self._expect(";")
             node = self._ast("=", "stmt", "Assign", t, self._id_ast(t), ae)
             return _nt("Stmt", _term(t.text), eq, pe, semi), node
         self._fail(f"a statement cannot start with '{t.text}'")
         raise _Stop
+
+    def for_part(self, init: bool) -> tuple[TreeNode, TreeNode]:
+        """Init -> let id = Value | id = Value ;  Step -> id = Value"""
+        t = self.cur
+        if init and self._is("let"):
+            self.p += 1
+            name = self._ident("after 'let'")
+            eq = self._expect("=")
+            pe, ae = self.value()
+            return (_nt("Init", _term("let"), _term(name.text), eq, pe),
+                    self._ast("let", "stmt", "Let", t, self._id_ast(name), ae))
+        name = self._ident("to assign in the for loop")
+        eq = self._expect("=", "to assign a value")
+        pe, ae = self.value()
+        return (_nt("Init" if init else "Step", _term(name.text), eq, pe),
+                self._ast("=", "stmt", "Assign", name, self._id_ast(name), ae))
 
     def block(self) -> tuple[TreeNode, TreeNode]:
         open_tok = self.cur
@@ -413,6 +462,15 @@ class _Parser:
         pb, ab = self.expr()
         node = self._ast(op.text, "operator", "Cond", op, aa, ab)
         return _nt("Cond", pa, _nt("Rel", _term(op.text)), pb), node
+
+    # Value -> str | Expr
+    def value(self) -> tuple[TreeNode, TreeNode]:
+        if self.cur.kind == "str":
+            t = self.cur
+            self.p += 1
+            return _nt("Value", _term(t.text)), self._ast(t.text, "literal", "String", t)
+        pe, ae = self.expr()
+        return _nt("Value", pe), ae
 
     # Expr -> Term Expr' ;  Expr' -> + Term Expr' | - Term Expr' | ε   (the AST is left-associative)
     def expr(self) -> tuple[TreeNode, TreeNode]:
@@ -473,7 +531,8 @@ class _Parser:
 
 # --------------------------------------------------------------------------- phase 3: semantic analysis
 class _Checker:
-    """Symbol table with block scopes. Rule 2: declare before use, never twice, and a name lives in its block."""
+    """Symbol table with block scopes and two types: int (numbers) and text. Rule 2: declare before use, never twice,
+    and a name lives in its block."""
 
     def __init__(self, pos: dict[int, tuple[int, int, int]]) -> None:
         self.pos = pos
@@ -481,9 +540,14 @@ class _Checker:
         self.scopes: list[dict[str, AJSymbol]] = [{}]
         self.symbols: list[AJSymbol] = []
         self.all_names: set[str] = set()
+        self.name_type: dict[str, str] = {}   # the back end keeps one type per name
 
     def _p(self, node: TreeNode) -> tuple[int, int, int]:
         return self.pos.get(id(node), (1, 1, 1))
+
+    def err(self, node: TreeNode, msg: str) -> None:
+        line, col, ln = self._p(node)
+        self.problems.append(Problem(line, col, msg, "semantic", length=ln))
 
     def lookup(self, name: str) -> Optional[AJSymbol]:
         for sc in reversed(self.scopes):
@@ -491,12 +555,18 @@ class _Checker:
                 return sc[name]
         return None
 
-    def declare(self, node: TreeNode, how: str) -> AJSymbol:
+    def declare(self, node: TreeNode, how: str, typ: str) -> Optional[AJSymbol]:
         line, col, ln = self._p(node)
-        sym = AJSymbol(node.label, line, col, len(self.scopes), how)
+        old = self.name_type.get(node.label)
+        if old is not None and old != typ:
+            self.err(node, f"the name '{node.label}' is already used for a {old} variable elsewhere in the program; "
+                           f"use another name for this {typ} variable")
+            return None
+        sym = AJSymbol(node.label, line, col, len(self.scopes), how, typ)
         self.scopes[-1][node.label] = sym
         self.symbols.append(sym)
         self.all_names.add(node.label)
+        self.name_type[node.label] = typ
         return sym
 
     def hint(self, name: str) -> str:
@@ -511,49 +581,67 @@ class _Checker:
             return " It was declared inside a block and is not visible here."
         return ""
 
-    def use(self, node: TreeNode, assign: bool = False) -> None:
+    def use(self, node: TreeNode, assign: bool = False) -> Optional[AJSymbol]:
         sym = self.lookup(node.label)
-        line, col, ln = self._p(node)
         if sym is None:
-            self.problems.append(Problem(line, col, f"'{node.label}' is used before it is declared (use let)."
-                                         + self.hint(node.label), "semantic", length=ln))
-            return
+            self.err(node, f"'{node.label}' is used before it is declared (use let)." + self.hint(node.label))
+            return None
         if assign:
             sym.assigns += 1
         else:
             sym.uses += 1
+        return sym
 
-    def expr(self, n: TreeNode) -> None:
+    # ---- expressions: returns the type ("int", "text") or "" after an error
+    def expr(self, n: TreeNode) -> str:
+        if n.type == "Number":
+            return "int"
+        if n.type == "String":
+            return "text"
         if n.type == "Identifier":
-            self.use(n)
-        elif n.type == "BinaryOp":
-            self.expr(n.children[0])
-            self.expr(n.children[1])
-            r = n.children[1]
-            if n.label in ("/", "%") and r.type == "Number" and int(r.label) == 0:
-                line, col, ln = self._p(r)
-                self.problems.append(Problem(line, col, "division by zero", "semantic", length=ln))
+            sym = self.use(n)
+            return sym.type if sym else ""
+        a, b = self.expr(n.children[0]), self.expr(n.children[1])
+        for side, ty in ((n.children[0], a), (n.children[1], b)):
+            if ty == "text":
+                self.err(side, f"'{n.label}' works on numbers only, but this is text")
+        r = n.children[1]
+        if n.label in ("/", "%") and r.type == "Number" and int(r.label) == 0:
+            self.err(r, "division by zero")
+        return "int" if a == b == "int" else ""
+
+    def let(self, n: TreeNode) -> None:
+        ty = self.expr(n.children[1]) if len(n.children) > 1 else "int"   # 'let a;' is a number, 0
+        name = n.children[0]
+        if self.lookup(name.label) is not None:
+            self.err(name, f"'{name.label}' is already declared")
+        elif ty:
+            self.declare(name, "let", ty)
+
+    def assign(self, n: TreeNode) -> None:
+        ty = self.expr(n.children[1])
+        sym = self.use(n.children[0], assign=True)
+        if sym and ty and sym.type != ty:
+            self.err(n.children[1], f"'{sym.name}' holds {sym.type}, so it cannot be given {ty}"
+                     + (" (use another variable for text)" if ty == "text" else ""))
 
     def stmt(self, n: TreeNode) -> None:
         t = n.type
         if t == "Let":
-            self.expr(n.children[1])  # the value is checked first: 'let a = a + 1;' is an error
-            name = n.children[0]
-            if self.lookup(name.label) is not None:
-                line, col, ln = self._p(name)
-                self.problems.append(Problem(line, col, f"'{name.label}' is already declared", "semantic", length=ln))
-            else:
-                self.declare(name, "let")
+            self.let(n)
         elif t == "Assign":
-            self.expr(n.children[1])
-            self.use(n.children[0], assign=True)
+            self.assign(n)
         elif t == "Show":
             self.expr(n.children[0])
         elif t == "Ask":
             name = n.children[0]
             sym = self.lookup(name.label)
             if sym is None:
-                self.declare(name, "ask").assigns += 1
+                s2 = self.declare(name, "ask", "int")
+                if s2:
+                    s2.assigns += 1
+            elif sym.type != "int":
+                self.err(name, f"ask reads a number, but '{name.label}' is a text variable")
             else:
                 sym.assigns += 1
         elif t == "If":
@@ -564,10 +652,22 @@ class _Checker:
         elif t == "While":
             self.cond(n.children[0])
             self.block(n.children[1])
+        elif t == "DoWhile":
+            self.block(n.children[0])
+            self.cond(n.children[1])
+        elif t == "For":
+            self.scopes.append({})            # the loop variable lives only inside the loop
+            init, cond, step, body = n.children
+            self.stmt(init)
+            self.cond(cond)
+            self.stmt(step)
+            self.block(body)
+            self.scopes.pop()
 
     def cond(self, n: TreeNode) -> None:
-        self.expr(n.children[0])
-        self.expr(n.children[1])
+        for side in n.children:
+            if self.expr(side) == "text":
+                self.err(side, "a condition compares numbers; text cannot be compared")
 
     def block(self, n: TreeNode) -> None:
         self.scopes.append({})
@@ -619,7 +719,7 @@ class _IcgGen:
     def expr(self, n: TreeNode, dest: Optional[str] = None) -> str:
         saved = (self.here, self.node)
         self.at(n)
-        if n.type == "Number":
+        if n.type in ("Number", "String"):
             addr = n.label
         elif n.type == "Identifier":
             addr = n.label
@@ -650,8 +750,11 @@ class _IcgGen:
         t = n.type
         if t in ("Let", "Assign"):
             dest = n.children[0].label
-            self.types.setdefault(f"{self.FUNC}:{dest}", "int")
+            self.types.setdefault(f"{self.FUNC}:{dest}", self.type_of(n.children[1]) if len(n.children) > 1 else "int")
             rule = "Stmt → let id = Expr ;" if t == "Let" else "Stmt → id = Expr ;"
+            if len(n.children) == 1:                  # let a;  ->  a = 0
+                self.emit("copy", "0", "", dest, "", "Stmt → let id ;", "gen( id.addr '=' 0 )   (a new number starts at 0)")
+                return
             val = n.children[1]
             if val.type == "BinaryOp":
                 self.expr(val, dest)
@@ -661,7 +764,7 @@ class _IcgGen:
                 self.emit("copy", addr, "", dest, "", rule, "gen( id.addr '=' Expr.addr )")
         elif t == "Show":
             arg = n.children[0]
-            addr = arg.label if arg.type == "String" else self.expr(arg)
+            addr = self.expr(arg)
             self.at(n)
             self.emit("print", addr, rule="Stmt → show Arg ;",
                       act="gen( 'print' str.lexeme )" if arg.type == "String" else "gen( 'print' Expr.addr )")
@@ -678,6 +781,22 @@ class _IcgGen:
             self.at(n)
             self.emit("goto", res=begin, rule="Stmt → while Cond Block", act="gen( 'goto' begin ) after Block")
             self.emit("label", res=after, rule="Stmt → while Cond Block", act="label( S.next ) = B.false")
+        elif t == "DoWhile":
+            begin = self.label()
+            self.emit("label", res=begin, rule="Stmt → do Block while Cond ;", act="begin = newlabel();  label( begin ) before the Block")
+            self.block(n.children[0])
+            self.jump_if_true(n.children[1], begin)
+        elif t == "For":
+            init, cond, step, body = n.children
+            begin, after = self.label(), self.label()
+            self.stmt(init)
+            self.emit("label", res=begin, rule="Stmt → for Init ; Cond ; Step Block", act="begin = newlabel();  label( begin ) after Init")
+            self.jump_if_false(cond, after)
+            self.block(body)
+            self.stmt(step)
+            self.at(n)
+            self.emit("goto", res=begin, rule="Stmt → for Init ; Cond ; Step Block", act="gen( 'goto' begin ) after Step")
+            self.emit("label", res=after, rule="Stmt → for Init ; Cond ; Step Block", act="label( S.next ) = Cond.false")
         elif t == "If":
             has_else = len(n.children) > 2
             else_l = self.label()
@@ -693,6 +812,20 @@ class _IcgGen:
                 self.emit("label", res=end_l, rule="Stmt → if Cond Block else Block", act="label( S.next )")
             else:
                 self.emit("label", res=else_l, rule="Stmt → if Cond Block", act="label( B.false ) = S.next")
+
+    def type_of(self, n: TreeNode) -> str:
+        if n.type == "String":
+            return "string"
+        if n.type == "Identifier":
+            return self.types.get(f"{self.FUNC}:{n.label}", "int")
+        return "int"
+
+    def jump_if_true(self, c: TreeNode, target: str) -> None:
+        a = self.expr(c.children[0])
+        b = self.expr(c.children[1])
+        self.at(c)
+        self.emit("if", a, b, target, c.label, "Cond → Expr rel Expr",
+                  "jump back while the condition is true:  gen( 'if' E1.addr rel E2.addr 'goto' begin )")
 
     def block(self, n: TreeNode) -> None:
         for s in n.children:
@@ -782,17 +915,34 @@ def to_cpp(ast: TreeNode) -> str:
     and compare its output with the output of AJLang's own compiler."""
     lines: list[str] = []
     declared: list[set[str]] = [set()]
+    text_names: set[str] = set()
+
+    def is_text(n: TreeNode) -> bool:
+        return n.type == "String" or (n.type == "Identifier" and n.label in text_names)
 
     def ex(n: TreeNode) -> str:
         if n.type in ("Number", "Identifier", "String"):
             return n.label
         return f"({ex(n.children[0])} {n.label} {ex(n.children[1])})"
 
+    def decl(n: TreeNode) -> str:
+        name = n.children[0].label
+        if len(n.children) == 1:
+            declared[-1].add(name)
+            return f"int {name} = 0"
+        val = n.children[1]
+        if is_text(val):
+            text_names.add(name)
+        declared[-1].add(name)
+        return f"{'string' if is_text(val) else 'int'} {name} = {ex(val)}"
+
+    def cond(c: TreeNode) -> str:
+        return f"{ex(c.children[0])} {c.label} {ex(c.children[1])}"
+
     def st(n: TreeNode, d: int) -> None:
         pad = "    " * d
         if n.type == "Let":
-            declared[-1].add(n.children[0].label)
-            lines.append(f"{pad}int {n.children[0].label} = {ex(n.children[1])};")
+            lines.append(f"{pad}{decl(n)};")
         elif n.type == "Assign":
             lines.append(f"{pad}{n.children[0].label} = {ex(n.children[1])};")
         elif n.type == "Show":
@@ -804,14 +954,25 @@ def to_cpp(ast: TreeNode) -> str:
                 lines.append(f"{pad}int {name} = 0;")
             lines.append(f"{pad}cin >> {name};")
         elif n.type in ("If", "While"):
-            c = n.children[0]
             kw = "if" if n.type == "If" else "while"
-            lines.append(f"{pad}{kw} ({ex(c.children[0])} {c.label} {ex(c.children[1])}) {{")
+            lines.append(f"{pad}{kw} ({cond(n.children[0])}) {{")
             blk(n.children[1], d + 1)
             if len(n.children) > 2:
                 lines.append(f"{pad}}} else {{")
                 blk(n.children[2], d + 1)
             lines.append(f"{pad}}}")
+        elif n.type == "DoWhile":
+            lines.append(f"{pad}do {{")
+            blk(n.children[0], d + 1)
+            lines.append(f"{pad}}} while ({cond(n.children[1])});")
+        elif n.type == "For":
+            init, c, step, body = n.children
+            declared.append(set())
+            i_txt = decl(init) if init.type == "Let" else f"{init.children[0].label} = {ex(init.children[1])}"
+            lines.append(f"{pad}for ({i_txt}; {cond(c)}; {step.children[0].label} = {ex(step.children[1])}) {{")
+            blk(body, d + 1)
+            lines.append(f"{pad}}}")
+            declared.pop()
 
     def blk(b: TreeNode, d: int) -> None:
         declared.append(set())
@@ -821,4 +982,5 @@ def to_cpp(ast: TreeNode) -> str:
 
     for s in ast.children:
         st(s, 1)
-    return "#include <iostream>\nusing namespace std;\n\nint main() {\n" + "\n".join(lines) + "\n    return 0;\n}\n"
+    return ("#include <iostream>\n#include <string>\nusing namespace std;\n\nint main() {\n"
+            + "\n".join(lines) + "\n    return 0;\n}\n")

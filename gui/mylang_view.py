@@ -29,7 +29,7 @@ PHASE_KEYS = {"1 · Lexical": "lexical", "2 · Syntax": "syntax", "3 · Semantic
 MARK = {"ok": "✓", "warning": "!", "error": "✗", "skipped": "–", "pending": "·"}
 
 PATTERNS = (
-    ("keyword", "let | show | ask | if | else | while", "reserved words of AJLang"),
+    ("keyword", "let | show | ask | if | else | while | do | for", "reserved words of AJLang"),
     ("str", '"' + '[^"\\n]*' + '"', "a text in double quotes, on one line (only allowed after show)"),
     ("id", "[A-Za-z_][A-Za-z0-9_]*", "a name (case-sensitive: a and A are different)"),
     ("num", "[0-9]+", "a whole number; letters right after digits are an error (12ab)"),
@@ -39,6 +39,11 @@ PATTERNS = (
 )
 
 SEMANTIC_RULES = (
+    "Types    a variable is a number (int) or a text; the type comes from its first value (let s = \"hi\";).",
+    "Types    a number variable cannot get text and a text variable cannot get a number.",
+    "Types    + - * / % and comparisons work on numbers only; ask reads a number; show prints either.",
+    "Types    one name has one type in the whole program (the back end keeps one type per name).",
+    "Rule 6   a name made in the header of a for loop is visible only inside that loop.",
     "Rule 2   a name must be declared (let, or ask the first time) before it is used.",
     "Rule 2   a name cannot be declared twice while the first one is still visible.",
     "Rule 2   a name declared inside { } is visible only until the closing } (block scope).",
