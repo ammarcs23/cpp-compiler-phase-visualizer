@@ -4,7 +4,7 @@
 
 A desktop app that shows what every phase of a compiler does to your C++ code, step by step.
 Write (or paste) a C++ program, press **Compile**, and inspect each phase.
-The project also contains **AJLang**, a small language of our own (6 rules, its own grammar and translator) that runs through the same six phases.
+The project also contains **AJLang**, a small language of our own (6 rules, its own grammar and its **own compiler**, not a C++ translator).
 
 **Developed by** Ammar Jahangir  
 **Supervised by** Dr. Shafina Bibi  
@@ -112,10 +112,10 @@ Type any context-free grammar and an input sentence; choose a ready-made example
 A tiny language with six rules, designed for this project:
 
 1. Every statement ends with `;`; `{ }` groups statements; `#` starts a comment.
-2. `let x = 5;` declares a whole-number variable (declare before use).
+2. `let x = 5;` declares a whole-number variable (declare before use; a name declared inside `{ }` lives until the closing `}`).
 3. `x = x + 1;` assigns; expressions use `+ - * / %` and brackets.
-4. `show expr;` prints, `ask x;` reads a number (and declares `x` if it is new).
-5. `if a < b { ... } else { ... }`
+4. `show expr;` prints a number, `show "text";` prints a text, `ask x;` reads a number (and declares `x` if it is new).
+5. `if a < b { ... } else { ... }` (the condition may also be in brackets: `if (a < b)`)
 6. `while a < b { ... }`
 
 ```
@@ -129,10 +129,22 @@ Expr     -> Term Expr'      Expr' -> + Term Expr' | - Term Expr' | ε
 Term     -> Factor Term'    Term' -> * Factor Term' | / Factor Term' | % Factor Term' | ε
 Factor   -> ( Expr ) | num | id
 ```
-The grammar is LL(1) (checked by the Grammar Lab, which has it as a preset). Tabs: **The 6 Rules, Grammar, Tokens, C++ Output.**
-- Own scanner, recursive-descent parser and checks (undeclared or redeclared names, missing `;`, missing `}`), with line and column.
-- The program is translated to C++; **Compile through all 6 phases** sends it through the normal pipeline, so it can be inspected phase by phase.
-- Seven examples (factorial, sum, countdown, ...) including two with errors. Limits: whole numbers only, no functions.
+The grammar is LL(1) (checked by the Grammar Lab, which has it as a preset).
+
+**AJLang has its own compiler.** It is not converted to C++:
+
+| Phase | What AJLang does itself |
+|---|---|
+| 1 Lexical | own scanner: tokens with line and column |
+| 2 Syntax | LL(1) recursive-descent parser: **parse tree** and **AST**, recovers after an error and reports several |
+| 3 Semantic | **symbol table** with block scopes, declare-before-use, no double declaration, division by zero, unused-variable warning, "did you mean ...?" hints (also for `a` vs `A`) |
+| 4 Intermediate code | own **three-address code**, made from the AJLang AST |
+| 5 Optimization | the shared optimizer (same one the C++ side uses) |
+| 6 Code generation | the shared code generator (MiniASM) and simulator |
+
+Tabs: **The 6 Rules, Grammar, Tokens, Symbols, Parse Tree, AST, Three-Address Code, Optimized Code, Assembly, Output** (type the numbers for `ask`, press Run).
+- The tests compile every example with AJLang and, as a check, also as C++, and require identical output.
+- Nine examples (factorial, sum, countdown, optimizer demo, ...) including three with errors. Limits: whole numbers only (text only directly after `show`), no functions.
 
 ### Other
 - After **Compile**, a dialog asks which phase you want to look at (lexical, syntax, semantic, intermediate code, optimization or code generation) and shows a pass / warning / error summary for each.
@@ -202,7 +214,7 @@ Compiler Construction Semester Project/
 │   ├── machine.py          Phase 6: the target machine, assembler and simulator
 │   ├── tacvm.py            interpreter for three-address code (checks)
 │   ├── grammar_lab.py      FIRST/FOLLOW, LL(1), SLR(1), backtracking, ambiguity
-│   ├── mylang.py           AJLang: rules, grammar, scanner, parser, translator to C++
+│   ├── mylang.py           AJLang: rules, grammar, scanner, parser, trees, checks, own three-address code
 │   └── pipeline.py         PHASES list and compile_source()
 ├── gui/
 │   ├── app.py              main window, sidebar, toolbar
@@ -229,7 +241,7 @@ Compiler Construction Semester Project/
     ├── test_icg.py         three-address code, quads / triples, blocks
     ├── test_optimizer.py   optimization passes + same-output checks
     ├── test_codegen.py     machine code run on the simulator == three-address code output
-    ├── test_mylang.py      AJLang: grammar is LL(1), programs run, errors
+    ├── test_mylang.py      AJLang: grammar is LL(1), own compiler, matches C++ route, errors
     └── tac_vm.py           imports the interpreter from compiler/tacvm.py
 ```
 

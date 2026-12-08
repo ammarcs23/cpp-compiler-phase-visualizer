@@ -1,18 +1,33 @@
-"""AJLang: the scanner, parser, checks and the translation to C++ (and that the result really runs)."""
+"""AJLang: its own compiler (scanner, parser, trees, checks, three-address code) and the shared back end."""
 import unittest
 
 from compiler.grammar_lab import PRESETS, analyze
-from compiler.mylang import EXAMPLES, GRAMMAR, GRAMMAR_SENTENCE, RULES, scan, translate
+from compiler.machine import simulate
+from compiler.mylang import (EXAMPLES, GRAMMAR, GRAMMAR_SENTENCE, RULES, compile_aj, scan, to_cpp)
 from compiler.pipeline import compile_source
 from tests.tac_vm import run
 
 
-def output(src, inputs=()):
-    r = translate(src)
+def build(src):
+    r = compile_aj(src)
     assert r.ok, [str(p) for p in r.problems]
-    c = compile_source(r.cpp)
+    return r
+
+
+def output(src, inputs=()):
+    return "".join(run(build(src).icg, list(inputs))).split()
+
+
+def cpp_output(src, inputs=()):
+    """Oracle: the same program as C++, through the C++ compiler."""
+    c = compile_source(to_cpp(build(src).ast))
     assert c.ok, [str(e) for e in c.errors]
     return "".join(run(c.icg, list(inputs))).split()
+
+
+PROGRAMS = [("Hello: show a sum", []), ("Countdown (while)", []), ("Bigger of two (if / else, ask)", [3, 9]),
+            ("Bigger of two (if / else, ask)", [8, 2]), ("Sum of 1 to n", [10]), ("Factorial", [5]),
+            ("Optimizer demo (folding, dead code)", [7])]
 
 
 class AJLangTests(unittest.TestCase):
@@ -33,33 +48,111 @@ class AJLangTests(unittest.TestCase):
         self.assertEqual(output(EXAMPLES["Sum of 1 to n"], [10]), ["55"])
         self.assertEqual(output(EXAMPLES["Factorial"], [5]), ["120"])
 
+    def test_own_compiler_matches_the_cpp_route(self):
+        for name, ins in PROGRAMS:
+            self.assertEqual(output(EXAMPLES[name], ins), cpp_output(EXAMPLES[name], ins), name)
+
+    def test_optimized_code_and_assembly_give_the_same_output(self):
+        for name, ins in PROGRAMS:
+            r = build(EXAMPLES[name])
+            want = run(r.icg, list(ins))
+            self.assertEqual(run(r.opt.after, list(ins)), want, name)
+            self.assertIsNotNone(r.codegen, name)
+            self.assertEqual(simulate(r.codegen.program, list(ins)).output, want, name)
+
+    def test_optimizer_really_works_on_ajlang_code(self):
+        r = build(EXAMPLES["Optimizer demo (folding, dead code)"])
+        self.assertLess(len(r.opt.after.instrs), len(r.icg.instrs))
+
+    def test_dead_code_option(self):
+        src = EXAMPLES["Dead code: unused variables"]
+        on, off, none = compile_aj(src), compile_aj(src, dead_code=False), compile_aj(src, optimize_on=False)
+        self.assertLess(len(on.opt.after.instrs), len(off.opt.after.instrs))
+        self.assertEqual(len(none.opt.after.instrs), len(none.icg.instrs))
+        for r in (on, off, none):
+            self.assertEqual(run(r.opt.after, []), ["5", "\n"])
+
+    def test_text_with_show(self):
+        src = 'let a = 4;\nif (a > 2) {\n    show "a is greater";\n}\nshow a;\n'
+        r = build(src)
+        self.assertEqual(run(r.icg, []), ["a is greater", "\n", "4", "\n"])
+        self.assertEqual(simulate(r.codegen.program, []).output, run(r.icg, []))
+        self.assertEqual(output(src), cpp_output(src))
+        self.assertIn("not closed", compile_aj('show "abc;').errors[0].message)
+        self.assertEqual(compile_aj('show 1 + "x";').errors[0].phase, "syntax")
+
+    def test_brackets_around_a_condition(self):
+        self.assertEqual(output("let a = 4;\nif(a>2)\n{\n show a;\n}"), ["4"])
+        self.assertEqual(output("let a = 1;\nwhile (a < 3) { a = a + 1; }\nshow a;"), ["3"])
+        self.assertEqual(output("let a = 1;\nif (a + 1) > 1 { show 7; }"), ["7"])
+
+    def test_no_cpp_text_in_the_result(self):
+        r = build(EXAMPLES["Sum of 1 to n"])
+        self.assertFalse(hasattr(r, "cpp"))
+        self.assertEqual(r.icg.instrs[0].op, "func")
+
     def test_precedence_and_brackets(self):
         self.assertEqual(output("show 2 + 3 * 4;"), ["14"])
         self.assertEqual(output("show (2 + 3) * 4;"), ["20"])
         self.assertEqual(output("show 7 % 4 + 10 / 2;"), ["8"])
+        self.assertEqual(output("show 10 - 4 - 3;"), ["3"])
+
+    def test_trees_and_symbols(self):
+        r = build("let a = 1;\nask b;\nif a < b { show a; }\n")
+        self.assertEqual(r.parse_tree.label, "Program")
+        self.assertEqual(r.ast.label, "Program")
+        self.assertEqual([c.type for c in r.ast.children], ["Let", "Ask", "If"])
+        syms = {s.name: s for s in r.symbols}
+        self.assertEqual(syms["a"].how, "let")
+        self.assertEqual(syms["b"].how, "ask")
+        self.assertEqual(syms["a"].uses, 2)
+
+    def test_block_scope(self):
+        self.assertEqual(output("let a = 1;\nif a > 0 { let t = 5; show t; }\nif a > 0 { let t = 6; show t; }"), ["5", "6"])
+        r = compile_aj(EXAMPLES["Error: name used outside its block"])
+        self.assertIn("inside a block", r.errors[0].message)
 
     def test_every_example_is_checked_the_expected_way(self):
         for name, src in EXAMPLES.items():
-            res = translate(src)
-            self.assertEqual(res.ok, not name.startswith("Error"), name)
+            self.assertEqual(compile_aj(src).ok, not name.startswith("Error"), name)
 
     def test_errors(self):
-        r = translate("let a = 1;\nshow a + b;\n")
-        self.assertEqual(r.problems[0].phase, "semantic")
-        self.assertEqual((r.problems[0].line, r.problems[0].col), (2, 10))
-        r = translate("let a = 1\nshow a;\n")
-        self.assertEqual(r.problems[0].phase, "syntax")
-        self.assertEqual(r.problems[0].line, 1)
-        r = translate("let a = 1;\nlet a = 2;\n")
-        self.assertIn("already declared", r.problems[0].message)
-        r = translate("let a = 5 $ 2;")
-        self.assertEqual(r.problems[0].phase, "lexical")
-        r = translate("while 1 { show 1; }")
-        self.assertIn("comparison", r.problems[0].message)
-        r = translate("if 1 < 2 { show 1;")
-        self.assertIn("'}'", r.problems[0].message)
-        r = translate("show 1; }")
-        self.assertIn("matching", r.problems[0].message)
+        r = compile_aj("let a = 1;\nshow a + b;\n")
+        self.assertEqual(r.errors[0].phase, "semantic")
+        self.assertEqual((r.errors[0].line, r.errors[0].col), (2, 10))
+        self.assertEqual(r.status["icg"], "skipped")
+        r = compile_aj("let a = 1\nshow a;\n")
+        self.assertEqual(r.errors[0].phase, "syntax")
+        self.assertEqual(r.errors[0].line, 1)
+        r = compile_aj("let a = 1;\nlet a = 2;\n")
+        self.assertIn("already declared", r.errors[0].message)
+        r = compile_aj("let a = 5 $ 2;")
+        self.assertEqual(r.errors[0].phase, "lexical")
+        r = compile_aj("while 1 { show 1; }")
+        self.assertIn("comparison", r.errors[0].message)
+        r = compile_aj("if 1 < 2 { show 1;")
+        self.assertIn("'}'", r.errors[0].message)
+        r = compile_aj("show 1; }")
+        self.assertIn("matching", r.errors[0].message)
+        r = compile_aj("let a = a + 1;")
+        self.assertIn("before it is declared", r.errors[0].message)
+        r = compile_aj("show 4 / 0;")
+        self.assertIn("division by zero", r.errors[0].message)
+
+    def test_did_you_mean_and_case(self):
+        r = compile_aj("let a = 1;\nshow A;\n")
+        self.assertIn("Did you mean 'a'", r.errors[0].message)
+        r = compile_aj("let total = 1;\nshow totl;\n")
+        self.assertIn("Did you mean 'total'", r.errors[0].message)
+
+    def test_syntax_error_recovery_reports_several(self):
+        r = compile_aj("let a = ;\nshow ;\nshow 1;\n")
+        self.assertGreaterEqual(len(r.errors), 2)
+
+    def test_unused_variable_is_only_a_warning(self):
+        r = compile_aj("let a = 1;\n")
+        self.assertTrue(r.ok)
+        self.assertEqual(len(r.warnings), 1)
 
     def test_comments_and_c_plus_plus_names(self):
         self.assertEqual(output("# note\nlet int = 3; # trailing\nshow int;"), ["3"])

@@ -178,11 +178,6 @@ class App(ctk.CTk):
         self.editor.set_text(code)
         self.run_compile()
 
-    def _compile_translated(self, cpp: str) -> None:
-        """AJLang page: the translated C++ goes into the editor and through the six phases."""
-        self.editor.set_text(cpp)
-        self.run_compile()
-
     def _aj_grammar(self) -> None:
         """AJLang page: show the AJLang grammar in the Grammar Lab."""
         name = next(n for n in PRESETS if n.startswith("Own language"))
@@ -234,7 +229,7 @@ class App(ctk.CTk):
         self.opt_view = OptimizeView(host, on_highlight=self._highlight, on_try=self._try_example)
         self.cg_view = CodegenView(host, on_highlight=self._highlight)
         self.lab_view = GrammarLabView(host)
-        self.aj_view = AJLangView(host, on_compile=self._compile_translated, on_grammar=self._aj_grammar)
+        self.aj_view = AJLangView(host, on_grammar=self._aj_grammar)
         self.views = {"lexical": self.lex_view, "syntax": self.syntax_view, "semantic": self.sem_view,
                       "icg": self.icg_view, "optimize": self.opt_view,
                       "codegen": self.cg_view, "lab": self.lab_view, "aj": self.aj_view}
